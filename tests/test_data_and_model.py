@@ -1,0 +1,86 @@
+import numpy as np
+import torch
+
+from specamr import data
+from specamr.data import encode_label
+from specamr.model import SpecAMRNet, SpeciesVocab
+from specamr.splits import check_disjoint, first_per_case, make_split
+
+
+def test_encode_label():
+    assert encode_label("S") == 0 and encode_label("R") == 1 and encode_label("I") == 1
+    assert np.isnan(encode_label("I", merge_intermediate=False))
+    assert encode_label(" r ") == 1 and encode_label("R(1)") == 1
+    assert np.isnan(encode_label("-")) and np.isnan(encode_label(np.nan)) and np.isnan(encode_label("pos"))
+
+
+def test_load_detects_drugs_and_filters(toy_data_dir):
+    ds = data.load(("A", "B"), toy_data_dir)
+    assert ds.drugs == ["Oxacillin", "Ceftriaxone", "Ciprofloxacin"]
+    assert ds.all_verified
+    assert not ds.meta["species"].str.contains("MIX!").any()
+    assert ds.info["dropped_bad_spectrum"] == 2
+    assert ds.info["sites"]["A"]["case_column"] == "case_no"
+    x = ds.take([0, len(ds.meta) - 1])
+    assert x.shape == (2, 6000) and x.dtype == np.float32
+
+
+def test_splits_are_disjoint_by_case(toy_data_dir):
+    ds = data.load(("A", "B"), toy_data_dir)
+    for name in ("S1", "S2", "S3"):
+        sp = make_split(ds, name)
+        check_disjoint(ds, sp)
+    s2 = make_split(ds, "S2")
+    assert (ds.meta["year"].to_numpy()[s2.test] == 2018).all()
+    assert (ds.meta["year"].to_numpy()[s2.train] <= 2017).all()
+    s3 = make_split(ds, "S3")
+    assert (ds.meta["site"].to_numpy()[s3.test] == "B").all()
+    s1 = make_split(ds, "S1")
+    n = len(s1.train) + len(s1.val) + len(s1.cal) + len(s1.test)
+    assert abs(len(s1.train) / n - 0.60) < 0.03
+
+
+def test_first_per_case(toy_data_dir):
+    ds = data.load(("A",), toy_data_dir)
+    rows = np.arange(80)
+    kept = first_per_case(ds, rows)
+    assert len(set(ds.meta["case_id"].to_numpy()[kept])) == len(kept)
+    assert len(kept) < len(rows)
+
+
+def test_pair_selection(toy_data_dir):
+    ds = data.load(("A",), toy_data_dir)
+    pairs = data.select_pairs(ds, make_split(ds, "S1").train)
+    got = set(zip(pairs.species, pairs.drug))
+    assert ("Staphylococcus aureus", "Oxacillin") in got
+    assert ("Escherichia coli", "Ceftriaxone") in got
+    assert data.primary_pairs(ds) == [("Staphylococcus aureus", "Oxacillin"),
+                                      ("Escherichia coli", "Ceftriaxone"),
+                                      ("Klebsiella pneumoniae", "Ceftriaxone")]
+
+
+def test_vocab_genus_fallback():
+    v = SpeciesVocab.build(["Escherichia coli"] * 60 + ["Escherichia albertii"] * 3, min_count=50)
+    a, b, c = v.encode(["Escherichia coli", "Escherichia albertii", "Unknownus rarus"])
+    assert a == v.index["Escherichia coli"] and b == v.genus_index["Escherichia"] and c == v.unknown
+
+
+def test_model_variants_forward():
+    x = torch.randn(4, 6000)
+    s = torch.tensor([0, 1, 2, 1])
+    for cond in ("film", "none", "onehot"):
+        for head in ("drug", "pair"):
+            net = SpecAMRNet(5, n_species=3, conditioning=cond, head_mode=head)
+            out, att = net(x, s, return_attention=True)
+            assert out.shape == (4, 5) and att.shape[0] == 4
+            assert torch.allclose(att.sum(1), torch.ones(4))
+
+
+def test_film_starts_as_identity():
+    torch.manual_seed(0)
+    film = SpecAMRNet(2, 3, "film")
+    plain = SpecAMRNet(2, 3, "none")
+    plain.load_state_dict({k: v for k, v in film.state_dict().items() if k in plain.state_dict()})
+    film.eval(); plain.eval()
+    x = torch.randn(2, 6000)
+    assert torch.allclose(film(x, torch.tensor([0, 2])), plain(x, torch.tensor([0, 2])), atol=1e-6)
