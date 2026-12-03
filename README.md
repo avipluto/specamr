@@ -13,7 +13,7 @@ Section VI, the abstract) are placeholders. Replace each one with a number from
 |---|---|---|
 | 1 | datadryad.org | Log in with ORCID. On **My account**, create an API account and copy the client ID and secret. |
 | 2 | Colab (CPU) | Open `notebooks/01_download_driams_colab.ipynb`, add the keys under Secrets (key icon) as `DRYAD_CLIENT_ID` and `DRYAD_CLIENT_SECRET`, and run it. It streams DRIAMS-B (3.7 GB) and DRIAMS-A (86 GB) from Dryad and keeps only the binned spectra and label tables: about 2 GB in `MyDrive/specamr_data/`. |
-| 3 | GitHub | The code lives in the private repo `avipluto/specamr`. Make a fine-grained token with read-only access to its contents and add it in Colab Secrets as `GITHUB_TOKEN`. Without a token, upload this folder to Drive as `MyDrive/specamr` instead. |
+| 3 | GitHub | Nothing to do: notebook 02 clones this public repo, [avipluto/specamr](https://github.com/avipluto/specamr). |
 | 4 | Colab (T4 GPU) | Run `notebooks/02_run_experiments_colab.ipynb`. Results are written to `MyDrive/specamr_results/`. |
 | 5 | paper | Copy numbers only from `specamr_results/tables/summary.md` and the `.tex` tables. |
 
