@@ -1,0 +1,73 @@
+# SpecAMR: code for the paper's real results
+
+Code for *SpecAMR: Species-Conditioned Deep Learning with Risk-Controlled Abstention for Antimicrobial
+Resistance Prediction from MALDI-TOF Mass Spectra*, run on the public DRIAMS dataset.
+
+**Status: no experiment has been run yet.** The numbers in the current paper draft (Tables III and IV,
+Section VI, the abstract) are placeholders. Replace each one with a number from
+`results/tables/summary.md`, or delete it.
+
+## How to get the results
+
+| step | where | what |
+|---|---|---|
+| 1 | datadryad.org | Log in with ORCID. On **My account**, create an API account and copy the client ID and secret. |
+| 2 | Colab (CPU) | Open `notebooks/01_download_driams_colab.ipynb`, add the keys under Secrets (key icon) as `DRYAD_CLIENT_ID` and `DRYAD_CLIENT_SECRET`, and run it. It streams DRIAMS-B (3.7 GB) and DRIAMS-A (86 GB) from Dryad and keeps only the binned spectra and label tables: about 2 GB in `MyDrive/specamr_data/`. |
+| 3 | GitHub | The code lives in the private repo `avipluto/specamr`. Make a fine-grained token with read-only access to its contents and add it in Colab Secrets as `GITHUB_TOKEN`. Without a token, upload this folder to Drive as `MyDrive/specamr` instead. |
+| 4 | Colab (T4 GPU) | Run `notebooks/02_run_experiments_colab.ipynb`. Results are written to `MyDrive/specamr_results/`. |
+| 5 | paper | Copy numbers only from `specamr_results/tables/summary.md` and the `.tex` tables. |
+
+Run `scripts/check_data.py` (step 1 of notebook 02) before any training. It shows what is really in the data.
+
+## What the code does
+
+* `specamr/data.py`: loads the downloaded files, checks the Dryad SHA-256, detects antibiotic columns, encodes
+  labels (I merged with R by default), drops mixed cultures (`MIX!`) and unlabelled spectra.
+* `specamr/splits.py`: the S1, S2 and S3 splits, grouped by hospital case, with a leakage check.
+* `specamr/model.py`: the residual 1D CNN with FiLM, attention pooling and multi-label heads, plus the ablation
+  variants.
+* `specamr/train.py`: masked, class-weighted loss, augmentation, AdamW with cosine decay, early stopping on
+  validation AUPRC.
+* `specamr/baselines.py`: per-pair logistic regression, LightGBM and MLP.
+* `specamr/calibration.py`, `specamr/risk.py`: Platt scaling, ECE, Learn-then-Test thresholds, VME/ME/coverage
+  with Clopper–Pearson intervals.
+* `specamr/metrics.py`: AUROC and AUPRC with case-grouped bootstrap intervals, and a paired bootstrap test.
+* `scripts/`: `check_data` → `run_baselines` / `run_specamr` → `run_risk` → `make_tables`.
+
+## The paper text must change to match this code
+
+These are decisions the draft does not state, or states differently:
+
+1. **External sites.** Only DRIAMS-B is used (C and D were skipped to save 55 GB). S3 tests one external site,
+   so "4 of 9 site–pair combinations" becomes a count over 3 combinations.
+2. **Dual-branch baseline [5] is not implemented.** Either add it using the authors' code (`maldi-nn`) under
+   the same splits, or remove it from Table III and the text. Do not copy numbers from their paper into Table III.
+3. **Split fractions not given in the draft:** S2 uses 70/10/20 % (train/val/cal) of 2015–2017. DRIAMS-B is
+   split 10 % fine-tune / 30 % site-local calibration / 60 % test.
+4. **Input scaling:** every spectrum is divided by one number, the standard deviation of the training spectra.
+5. **Baseline settings:**
+   * Logistic regression: C chosen from {0.001, 0.01, 0.1, 1} on validation AUPRC, balanced class weights.
+   * LightGBM: learning rate 0.03, 31 leaves, early stopping on validation.
+   * MLP: 512-128 hidden units with early stopping.
+   * Logistic regression is deterministic, so it runs once and has no SD.
+6. **Fine-tuning (S3):** only the FiLM layers, the species embedding and the heads are updated, with learning
+   rate 1e-4, up to 50 epochs and BatchNorm statistics frozen.
+7. **Intervals:** bootstrap intervals and the paired test use the mean of the seeds' uncalibrated probabilities.
+   The operating points use the mean of the Platt-calibrated probabilities.
+8. **Hardware and time:** report the GPU you actually used (Colab T4) and the epoch times printed in the logs,
+   not an A100.
+9. **Case-grouped splits:** claim these only if `check_data.py` reports a case column for DRIAMS-A.
+10. **Acknowledgment:** "the authors verified all content" must be true before submission.
+
+## Running locally (optional)
+
+Training on a CPU is far too slow. For your RTX 2050, install a CUDA build of PyTorch from pytorch.org, then:
+
+```
+pip install -r requirements.txt
+python -m pytest tests -q
+```
+
+The tests use small **fake** data generated in `tests/conftest.py`. They check that the code runs and that the
+maths is right (for example, the minimum calibration sizes 199/48/99 from Table II, and that the Learn-then-Test
+bound holds in simulation). Nothing they compute is a result.
