@@ -67,13 +67,18 @@ def test_build_site_on_fake_extract(tmp_path):
     pd.DataFrame({"code": codes, "combined_code": combined, "species": ["Escherichia coli"] * 14,
                   "Ceftriaxone": ["R", "S"] * 7, "Cotrimoxazol": ["S"] * 14}).to_csv(idir / "2018_clean.csv",
                                                                                   index=False)
-    (idir / "2018_strat.csv").write_text("code,case_no\ncode000,77\n")          # not a label table
+    # case/patient numbers live in a separate file, written as "<number>_<year>_<species>" like DRIAMS-A's
+    (idir / "2018_strat.csv").write_text("code,case_no,patient_no\n"
+                                         "code000,77_2018_Escherichia coli,5_2018_Escherichia coli\n"
+                                         "code001,78_2018_Escherichia coli,5_2018_Escherichia coli\n")
 
     summary = ns["build_site"]("B", raw, check_fp16=True)
     assert summary["rows_kept"] == 13 and summary["spectra_ok"] == 12 and summary["rows_without_spectrum"] == 1
     assert summary["matched_by"] == {"code": 10, "combined_code": 3}
     assert summary["files_without_label_row"] == 1 and summary["binned_files"] == 14
-    assert summary["case_like_columns"] == ["case_no"]
+    assert summary["case_like_columns"] == ["case_no", "patient_no"]
+    assert summary["id_columns"]["columns"] == ["case_no", "patient_no"]
+    assert summary["id_columns"]["rows_matched"] == 2
 
     drive = ns["DRIVE_OUT"]
     X = np.load(drive / "driams_B_spectra.npy")
@@ -96,4 +101,90 @@ def test_build_site_on_fake_extract(tmp_path):
     # the project loader reads the notebook's output
     ds = data.load(("B",), drive)
     assert len(ds.meta) == 12 and ds.drugs == ["Ceftriaxone", "Cotrimoxazol"]
-    assert ds.info["sites"]["B"]["case_column"] is None
+    si = ds.info["sites"]["B"]
+    assert si["group_column"] == "patient_no" and si["rows_with_group"] == 2 and si["n_groups"] == 1
+    cid = dict(zip(ds.meta["code"], ds.meta["case_id"]))
+    assert cid["code000"] == cid["code001"] == "B:patient:5" and cid["code002"] == "B:spec:code002"
+
+
+class _CountingFile:
+    def __init__(self, path):
+        self.fh, self.bytes_read = open(path, "rb"), 0
+
+    def read(self, n=-1):
+        b = self.fh.read(n)
+        self.bytes_read += len(b)
+        return b
+
+
+class _FakeResponse:
+    def __init__(self, path):
+        self.raw = _CountingFile(path)
+
+    def raise_for_status(self):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.raw.fh.close()
+
+
+def _fake_archive(tmp_path):
+    """DRIAMS-A-shaped tar.gz: binned_6000, then id/, then a large raw/ folder that should never be read."""
+    import io
+    import tarfile
+    clean = "code,species,Ceftriaxone\nc1,Escherichia coli,R\nc2,Escherichia coli,S\nc3,Escherichia coli,S\n"
+    strat = ("code,species,case_no,patient_no\n"
+             "c1,Escherichia coli,11_2015_Escherichia coli,9_2015_Escherichia coli\n"
+             "c2,Escherichia coli,12_2015_Escherichia coli,9_2015_Escherichia coli\n"
+             "c3,Escherichia coli,13_2015_Escherichia coli,8_2015_Escherichia coli\n"
+             "c3,Escherichia coli,14_2015_Escherichia coli,8_2015_Escherichia coli\n")    # conflicting case_no
+    path = tmp_path / "DRIAMS_A.tar.gz"
+    rng = np.random.default_rng(1)
+    with tarfile.open(path, "w:gz") as tf:
+        def add(name, data):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+        add("DRIAMS-A/binned_6000/2015/c1.txt", b"0 1.0\n")
+        add("DRIAMS-A/id/2015/2015_clean.csv", clean.encode())
+        add("DRIAMS-A/id/2015/2015_strat.csv", strat.encode())
+        for k in range(4):
+            add(f"DRIAMS-A/raw/2015/r{k}.txt", rng.bytes(2_000_000))
+    return path
+
+
+def test_step6_adds_case_numbers_from_strat_files(tmp_path):
+    ns = _notebook_namespace(tmp_path)
+    cells = [c for c in json.loads(NB.read_text(encoding="utf-8"))["cells"] if c["cell_type"] == "code"]
+    archive = _fake_archive(tmp_path)
+    responses = []
+
+    def fake_get(url, **kw):
+        responses.append(_FakeResponse(archive))
+        return responses[-1]
+
+    ns["requests"] = types.SimpleNamespace(get=fake_get)
+    ns["get_token"] = lambda: "token"
+    ns["precheck"] = lambda site, token: None
+    drive = ns["DRIVE_OUT"]
+    meta = pd.DataFrame({"row": ["0", "1", "2"], "site": "A", "code": ["c3", "c1", "c2"],
+                         "species": "Escherichia coli", "Ceftriaxone": ["S", "R", "S"], "year": "2015"})
+    meta.to_csv(drive / "driams_A_meta.csv.gz", index=False, compression="gzip")
+    (drive / "manifest.json").write_text(json.dumps({"sites": {"A": {
+        "rows_kept": 3, "label_tables": ["DRIAMS-A/id/2015/2015_clean.csv"]}}}))
+
+    exec(_cell(cells, "# Step 6"), ns)
+    assert responses[0].raw.bytes_read < archive.stat().st_size / 2        # stopped once past id/
+    out = pd.read_csv(drive / "driams_A_meta.csv.gz", dtype=str)
+    assert list(out["code"]) == ["c3", "c1", "c2"] and list(out["Ceftriaxone"]) == ["S", "R", "S"]
+    assert out["case_no"].tolist()[1:] == ["11_2015_Escherichia coli", "12_2015_Escherichia coli"]
+    assert pd.isna(out.loc[0, "case_no"]) and out.loc[0, "patient_no"] == "8_2015_Escherichia coli"
+    entry = json.loads((drive / "manifest.json").read_text())["sites"]["A"]
+    assert entry["id_columns"]["columns"] == ["case_no", "patient_no"]
+    assert entry["id_columns"]["ambiguous_codes"] == 1 and entry["id_columns"]["rows_matched"] == 3
+
+    exec(_cell(cells, "# Step 6"), ns)                                     # second run: skipped
+    assert len(responses) == 1

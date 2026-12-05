@@ -35,5 +35,10 @@ OPERATING_POINTS = {
     "OP-F": {"alpha": 0.075, "delta_vme": 0.025, "beta": 0.03, "delta_me": 0.05},
 }
 
+# Spectra that share a group never sit on both sides of a split, and the bootstrap resamples groups.
+# "patient" uses the patient number when the data has it (falls back to the case number), "case" uses the
+# case number, "spectrum" makes every spectrum its own group.
+GROUP_BY = os.environ.get("SPECAMR_GROUP_BY", "patient")
+
 SEEDS = [0, 1, 2, 3, 4]
 SPLIT_SEED = 0  # the data split is fixed; model seeds vary

@@ -1,7 +1,7 @@
 """Evaluation splits S1 (internal), S2 (temporal) and S3 (external site), Fig. 3 of the paper.
 
-All spectra of one hospital case stay on the same side of every split (DRIAMS-A has case numbers;
-DRIAMS-B does not, so B is split by spectrum).
+All spectra of one group stay on the same side of every split. The group is the patient number when the data
+has one, else the case number, else the single spectrum (`ds.meta["case_id"]`, built in data.load).
 """
 from __future__ import annotations
 
@@ -58,8 +58,8 @@ def make_split(ds: DriamsData, name: str, seed: int = 0) -> Split:
     case = m["case_id"].to_numpy()
     A = np.where(site == "A")[0]
     notes = []
-    if not m.loc[A, "has_case"].any():
-        notes.append("DRIAMS-A has no case numbers here: groups are single spectra.")
+    if not m.loc[A, "has_group"].any():
+        notes.append("DRIAMS-A has no case or patient numbers here: groups are single spectra.")
 
     if name == "S1":
         p = grouped_assign(case[A], S1_FRACTIONS, seed)
@@ -71,7 +71,8 @@ def make_split(ds: DriamsData, name: str, seed: int = 0) -> Split:
         train, val, cal = (pre[p == i] for i in range(3))
         overlap = np.isin(case[post], case[pre])
         if overlap.any():
-            notes.append(f"S2: dropped {int(overlap.sum())} test spectra whose case also appears before 2018.")
+            notes.append(f"S2: dropped {int(overlap.sum())} test spectra whose patient/case group also appears "
+                         "before 2018.")
         return Split("S2", train, val, cal, post[~overlap], notes=notes)
 
     if name == "S3":

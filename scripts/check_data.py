@@ -1,8 +1,9 @@
 """Step 1 after the download: what is really in the data, before any model is trained.
 
 Prints and saves: whether the download is verified, spectra per site and year, the detected antibiotic
-columns, whether case numbers exist, split sizes, and the species-drug pairs that pass the
->=100 R / >=100 S rule. These replace the paper's "38 pairs, 19 species, 24 antibiotics".
+columns, whether case or patient numbers exist (they decide the split groups), split sizes, and the
+species-drug pairs that pass the >=100 R / >=100 S rule. These replace the paper's "38 pairs, 19 species,
+24 antibiotics".
 """
 from __future__ import annotations
 
@@ -42,8 +43,15 @@ def main():
             print(f"  only in DRIAMS-{site} ({len(only)}): " + (", ".join(only) or "none"))
     if ds.info.get("drug_renames"):
         print("  renamed to match DRIAMS-A spelling:", ds.info["drug_renames"])
+    print(f"\nSplit groups (group_by = {ds.info['group_by']}):")
     for site, si in ds.info["sites"].items():
-        print(f"DRIAMS-{site}: case column = {si['case_column']}, date column = {si['date_column']}")
+        if si["group_column"]:
+            print(f"  DRIAMS-{site}: grouped by {si['group_kind']} number (column {si['group_column']}): "
+                  f"{si['rows_with_group']:,} of {si['rows']:,} rows have one, {si['n_groups']:,} groups, "
+                  f"{si['groups_in_several_years']:,} groups appear in more than one year")
+        else:
+            print(f"  DRIAMS-{site}: no case or patient numbers, every spectrum is its own group")
+        print(f"  DRIAMS-{site}: date column = {si['date_column']}")
     print("\nMost common species:")
     print(m["species"].value_counts().head(15).to_string())
 

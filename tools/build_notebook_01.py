@@ -50,11 +50,15 @@ DRIAMS-A takes roughly 1–2 hours depending on Dryad's speed.
 
 **Re-doing only DRIAMS-B?** Run steps 0, 1, 1b, 2, 3 and 5, and skip step 4. Step 5 keeps the DRIAMS-A entry
 that is already in `manifest.json`.
+
+**Already processed DRIAMS-A with an older version of this notebook?** Run steps 0, 1, 2 and then **step 6**.
+It adds the case and patient numbers (from `id/{year}_strat.csv`) to the metadata that is already on Drive,
+without downloading the spectra again.
 ''')
 
 code(r'''
 # Step 0 - settings
-import os, re, json, time, shutil, subprocess, multiprocessing
+import os, re, json, time, shutil, subprocess, multiprocessing, tarfile
 from pathlib import Path
 from datetime import datetime, timezone
 from concurrent.futures import ProcessPoolExecutor
@@ -199,6 +203,85 @@ def show_tree(root, depth=3, max_items=8):
         del dirnames[max_items:]
 
 
+ID_COLUMN = re.compile(r"case|patient|order|fall|auftrag", re.I)
+
+
+def merge_id_columns(meta, raw, label_tables):
+    """Add case/patient numbers from id/*.csv files that are not label tables (DRIAMS-A: {year}_strat.csv),
+    matched on (code, year). A column is left blank for a code that has two different values in one year."""
+    label_tables = {Path(p) for p in label_tables}
+    frames, used = [], []
+    for p in sorted(Path(raw).rglob("*.csv")):
+        if p in label_tables or "id" not in p.parts:
+            continue
+        try:
+            cols = [str(c) for c in pd.read_csv(p, nrows=0).columns]
+        except Exception:
+            continue
+        extra = [c for c in cols if ID_COLUMN.search(c) and c not in meta.columns]
+        if "code" not in cols or not extra:
+            continue
+        df = pd.read_csv(p, dtype=str, usecols=["code"] + extra, low_memory=False)
+        m = re.search(r"(20\d\d)", p.name) or re.search(r"(20\d\d)", str(p.parent))
+        df["year"] = m.group(1) if m else ""
+        frames.append(df)
+        used.append(str(p.relative_to(raw)))
+    report = {"files": used, "columns": [], "rows": int(len(meta)), "rows_matched": 0, "ambiguous_codes": 0}
+    if not frames or "code" not in meta.columns:
+        print("case/patient numbers: no new columns found in the id folder")
+        return meta, report
+    key = ["code", "year"]
+    ids = pd.concat(frames, ignore_index=True)
+    ids["code"] = ids["code"].astype(str).str.strip()
+    cols = [c for c in ids.columns if c not in key]
+    conflict = ids.groupby(key)[cols].nunique() > 1          # per code-year and column
+    ids = ids.groupby(key)[cols].first().mask(conflict).reset_index()
+    out = meta.assign(_code=meta["code"].astype(str).str.strip(), _year=meta["year"].astype(str))
+    out = out.merge(ids.rename(columns={"code": "_code", "year": "_year"}), on=["_code", "_year"],
+                    how="left", validate="many_to_one").drop(columns=["_code", "_year"])
+    if len(out) != len(meta):
+        raise RuntimeError("merging case numbers changed the number of rows")
+    matched = int(out[cols].notna().any(axis=1).sum())
+    report.update(columns=cols, rows_matched=matched, ambiguous_codes=int(conflict.any(axis=1).sum()))
+    print(f"case/patient numbers from {len(used)} file(s) {used[:4]}: columns {cols}; "
+          f"label rows matched {matched:,}/{len(out):,}; codes with conflicting numbers (left blank): "
+          f"{report['ambiguous_codes']:,}")
+    return out, report
+
+
+def fetch_id_folder(site, token):
+    """Stream the archive but keep only id/*.csv, and stop as soon as tar has moved past the id/ folder
+    (tar stores a folder's files together). If id/ comes last, this reads the whole archive."""
+    raw = WORK / f"ids_{site}"
+    if raw.exists():
+        shutil.rmtree(raw)
+    raw.mkdir(parents=True)
+    url = f"{DRYAD_HOST}/api/v2/files/{FILES[site]['id']}/download"
+    safe = {"filter": "data"} if hasattr(tarfile, "data_filter") else {}
+    t0, last, n_seen, kept, stopped_early = time.time(), time.time(), 0, 0, False
+    with requests.get(url, headers={"Authorization": f"Bearer {token}"}, stream=True, timeout=120) as r:
+        r.raise_for_status()
+        with tarfile.open(fileobj=r.raw, mode="r|gz") as tf:
+            for m in tf:
+                n_seen += 1
+                if "id" in Path(m.name).parts:
+                    if m.isfile() and m.name.endswith(".csv"):
+                        tf.extract(m, raw, **safe)
+                        kept += 1
+                elif kept:
+                    stopped_early = True
+                    break
+                if time.time() - last > 300:
+                    last = time.time()
+                    print(f"  DRIAMS-{site}: {(last - t0) / 60:5.1f} min, {n_seen:,} archive entries read, "
+                          f"still looking for id/", flush=True)
+    print(f"  kept {kept} CSV files from id/ after {n_seen:,} archive entries and {(time.time() - t0) / 60:.1f} min"
+          f" (stopped early: {stopped_early})")
+    if not kept:
+        raise RuntimeError(f"No id/*.csv files found in DRIAMS-{site}.")
+    return raw
+
+
 def build_site(site, raw, check_fp16=False):
     out = WORK / "out"; out.mkdir(exist_ok=True)
     print(f"DRIAMS-{site} folder layout (kept files only):"); show_tree(raw)
@@ -229,6 +312,7 @@ def build_site(site, raw, check_fp16=False):
         df["source_csv"] = str(p.relative_to(raw))
         frames.append(df)
     meta = pd.concat(frames, ignore_index=True)
+    meta, id_report = merge_id_columns(meta, raw, tables)
     print(f"label rows: {len(meta):,}; columns: {len(meta.columns)}")
     print("first 15 columns:", list(meta.columns[:15]))
     code_cols = [c for c in ("code", "combined_code") if c in meta.columns] or \
@@ -316,7 +400,7 @@ def build_site(site, raw, check_fp16=False):
             "columns": list(meta.columns), "max_stored_value": vmax, "fp16_tiny_fraction": tiny_frac,
             "negative_values": n_neg, "binned_files": n_files, "files_without_label_row": len(orphans),
             "matched_by": matched_by, "csv_headers": csv_headers, "case_like_columns": case_like,
-            "processed_utc": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+            "id_columns": id_report, "processed_utc": datetime.now(timezone.utc).isoformat(timespec="seconds")}
 
 SUMMARY = {}
 ''')
@@ -368,6 +452,52 @@ mpath.write_text(json.dumps(manifest, indent=2))
 print("sites in manifest:", {s: v["sha256_verified"] for s, v in sites.items()})
 for p in sorted(DRIVE_OUT.iterdir()):
     print(f"{p.name:28s} {p.stat().st_size / 1e9:6.2f} GB")
+''')
+
+md(r'''
+## Step 6 · Case and patient numbers for data processed by an older version of this notebook
+
+Older versions read only the `*_clean.csv` label tables. The DRIAMS authors keep case and patient numbers in
+separate `id/{year}_strat.csv` files. This step streams the archive again but keeps only the `id/` folder and
+stops as soon as tar has passed it, then adds those columns to the metadata already on Drive (spectra are not
+touched). It skips any site whose manifest entry already has `id_columns`.
+
+DRIAMS-B (3.7 GB) goes first because it is quick. For DRIAMS-A the time depends on where `id/` sits in the
+86 GB archive: anything from a few minutes to the full 1–2 hours.
+''')
+
+code(r'''
+# Step 6 - add case/patient numbers to sites processed before this step existed
+FORCE = False                     # True = redo even if the manifest says it was done
+mpath = DRIVE_OUT / "manifest.json"
+man = json.loads(mpath.read_text())
+for SITE in ("B", "A"):
+    entry = man["sites"].get(SITE)
+    if entry is None:
+        print(f"DRIAMS-{SITE}: not in manifest.json, skipped"); continue
+    if "id_columns" in entry and not FORCE:
+        print(f"DRIAMS-{SITE}: already done: {entry['id_columns']}"); continue
+    TOKEN = get_token()
+    precheck(SITE, TOKEN)
+    raw_ids = fetch_id_folder(SITE, TOKEN)
+    print("id/ folder:"); show_tree(raw_ids, depth=4)
+    meta_name = f"driams_{SITE}_meta.csv.gz"
+    meta = pd.read_csv(DRIVE_OUT / meta_name, dtype=str, low_memory=False)
+    if FORCE:
+        meta = meta.drop(columns=entry.get("id_columns", {}).get("columns", []), errors="ignore")
+    tables = [raw_ids / t for t in entry.get("label_tables", [])] or list(raw_ids.rglob("*_clean.csv"))
+    meta2, rep = merge_id_columns(meta, raw_ids, tables)
+    if len(meta2) != len(meta) or not (meta2["row"].to_numpy() == meta["row"].to_numpy()).all():
+        raise RuntimeError("Row order changed while merging; nothing was saved.")
+    if rep["columns"]:
+        meta2.to_csv(WORK / meta_name, index=False, compression="gzip")
+        shutil.copy2(WORK / meta_name, DRIVE_OUT / meta_name)
+        print(f"DRIAMS-{SITE}: saved {meta_name} with {rep['columns']}")
+    else:
+        print(f"DRIAMS-{SITE}: no case or patient numbers in the id folder; metadata unchanged")
+    entry["id_columns"] = rep | {"processed_utc": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    mpath.write_text(json.dumps(man, indent=2))
+    shutil.rmtree(raw_ids)
 ''')
 
 nb = nbf.v4.new_notebook()

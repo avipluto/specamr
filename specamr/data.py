@@ -22,10 +22,33 @@ KNOWN_SHA256 = {
 }
 
 CASE_COLUMNS = ("case_no", "case_number", "caseno", "case_id", "case", "fallnummer")
+PATIENT_COLUMNS = ("patient_no", "patient_number", "patient_id", "patientennummer")
+OTHER_ID_COLUMNS = ("order_no", "auftragsnummer", "workstation")
 DATE_COLUMNS = ("acquisition_date", "acquisition_time", "date")
+# Which columns group spectra for the splits and the bootstrap, in order of preference (config.GROUP_BY).
+GROUP_CHOICES = {"patient": (("patient", PATIENT_COLUMNS), ("case", CASE_COLUMNS)),
+                 "case": (("case", CASE_COLUMNS),),
+                 "spectrum": ()}
 # Columns added by the download notebook or known DRIAMS metadata; never treated as antibiotics.
-RESERVED_COLUMNS = {"row", "site", "year", "source_csv", "binned_path", "spectrum_ok", "code", "species",
-                    "laboratory_species", "genus"} | set(CASE_COLUMNS) | set(DATE_COLUMNS)
+RESERVED_COLUMNS = {"row", "site", "year", "source_csv", "binned_path", "spectrum_ok", "code", "combined_code",
+                    "species", "laboratory_species", "genus"} | set(CASE_COLUMNS) | set(PATIENT_COLUMNS) | \
+                   set(OTHER_ID_COLUMNS) | set(DATE_COLUMNS)
+# DRIAMS-A's id/{year}_strat.csv files write case_no and patient_no as "<number>_<year>_<species>"
+# (BorgwardtLab/maldi_amr, id_file_with_strat.py). The number alone links a patient across years and species.
+_STRAT_SUFFIX = re.compile(r"^(.+?)_(?:19|20)\d\d_.+$")
+
+
+def group_key(value) -> str | None:
+    """'12345_2016_Escherichia coli' -> '12345'; other values unchanged; missing -> None."""
+    if value is None or (isinstance(value, float) and np.isnan(value)):
+        return None
+    s = str(value).strip()
+    m = _STRAT_SUFFIX.match(s)
+    if m:
+        s = m.group(1)
+    return None if s.lower() in ("", "nan", "none") else s
+
+
 # Species strings dropped before modelling (mixed cultures).
 EXCLUDE_SPECIES_PATTERNS = ("MIX!",)
 # Same antibiotic, different spelling between sites (keys are lowercase letters only).
@@ -157,9 +180,10 @@ def load_manifest(data_dir: Path) -> dict:
 
 
 def load(sites=("A", "B"), data_dir: Path | None = None, merge_intermediate: bool = True,
-         require_verified: bool = False, in_memory: bool = False) -> DriamsData:
+         require_verified: bool = False, in_memory: bool = False, group_by: str | None = None) -> DriamsData:
     """in_memory=True reads the spectra into RAM (about 1.8 GB for A+B): much faster training,
-    and needed when the files sit on a slow mounted drive."""
+    and needed when the files sit on a slow mounted drive. group_by: "patient" (default, config.GROUP_BY),
+    "case" or "spectrum"; it decides which spectra must stay on the same side of every split."""
     data_dir = Path(data_dir or config.DATA_DIR)
     manifest = load_manifest(data_dir)
     scale = float(manifest.get("scale", 1000.0))
@@ -222,27 +246,42 @@ def load(sites=("A", "B"), data_dir: Path | None = None, merge_intermediate: boo
     code_col = _find_column(meta.columns, ("code",))
     out["code"] = meta[code_col].astype(str).str.strip() if code_col else meta["local_row"].astype(str)
     out["species"] = meta["species"].str.strip() if "species" in meta.columns else np.nan
-    case_col = _find_column(meta.columns, CASE_COLUMNS)
     date_col = _find_column(meta.columns, DATE_COLUMNS)
     out["date"] = pd.to_datetime(meta[date_col], errors="coerce") if date_col else pd.NaT
     ok = meta["spectrum_ok"].astype(str).str.lower().isin(["true", "1"]) if "spectrum_ok" in meta.columns \
         else pd.Series(True, index=meta.index)
 
+    # groups for splits and the bootstrap (column name kept as case_id): per site, the first column of
+    # GROUP_CHOICES[group_by] that has values; rows without a value become their own group
+    group_by = group_by or config.GROUP_BY
+    if group_by not in GROUP_CHOICES:
+        raise ValueError(f"group_by must be one of {list(GROUP_CHOICES)}, not {group_by!r}")
+    info["group_by"] = group_by
+    group = pd.Series([None] * len(meta), index=meta.index, dtype=object)
     for site in sites:
-        in_site = (meta["site"] == site).to_numpy()
-        has_case = bool(case_col) and meta.loc[in_site, case_col].notna().any()
-        info["sites"][site] = {"rows": int(in_site.sum()), "case_column": case_col if has_case else None,
-                               "date_column": date_col}
-        if site == "A" and not has_case:
-            warnings.warn("DRIAMS-A has no case-number column: splits fall back to one group per spectrum, "
-                          "so the paper must not claim case-grouped splits.")
-    if case_col:
-        raw_case = meta[case_col]
-        out["case_id"] = np.where(raw_case.notna(), meta["site"] + ":case:" + raw_case.astype(str),
-                                  meta["site"] + ":spec:" + out["code"])
-    else:
-        out["case_id"] = meta["site"] + ":spec:" + out["code"]
-    out["has_case"] = raw_case.notna().to_numpy() if case_col else False
+        in_site = meta["site"] == site
+        col, kind = None, None
+        for k, cands in GROUP_CHOICES[group_by]:
+            c = _find_column(meta.columns, cands)
+            if c and meta.loc[in_site, c].notna().any():
+                col, kind = c, k
+                break
+        site_info = {"rows": int(in_site.sum()), "group_column": col, "group_kind": kind, "date_column": date_col}
+        if col:
+            keys = meta[col].map(group_key).where(in_site)
+            has = keys.notna()
+            group[has] = site + ":" + kind + ":" + keys[has]
+            year_col = meta["year"] if "year" in meta.columns else pd.Series("", index=meta.index)
+            per_group = year_col[has].groupby(keys[has]).nunique()
+            site_info.update(rows_with_group=int(has.sum()), n_groups=int(len(per_group)),
+                             groups_in_several_years=int((per_group > 1).sum()))
+        info["sites"][site] = site_info
+        if site == "A" and not col and group_by != "spectrum":
+            warnings.warn("DRIAMS-A has no case or patient numbers: splits fall back to one group per spectrum, "
+                          "so the paper must not claim case- or patient-grouped splits.")
+    out["has_group"] = group.notna().to_numpy()
+    out["case_id"] = np.where(out["has_group"], group.to_numpy(),
+                              (meta["site"] + ":spec:" + out["code"]).to_numpy())
 
     # filters (counted so they can be reported)
     keep = ok.to_numpy().copy()

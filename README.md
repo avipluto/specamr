@@ -12,7 +12,7 @@ Section VI, the abstract) are placeholders. Replace each one with a number from
 | step | where | what |
 |---|---|---|
 | 1 | datadryad.org | Log in with ORCID. On **My account**, create an API account and copy the client ID and secret. |
-| 2 | Colab (CPU) | Open `notebooks/01_download_driams_colab.ipynb`, add the keys under Secrets (key icon) as `DRYAD_CLIENT_ID` and `DRYAD_CLIENT_SECRET`, and run it. It streams DRIAMS-B (3.7 GB) and DRIAMS-A (86 GB) from Dryad and keeps only the binned spectra and label tables: about 2 GB in `MyDrive/specamr_data/`. |
+| 2 | Colab (CPU) | Open `notebooks/01_download_driams_colab.ipynb`, add the keys under Secrets (key icon) as `DRYAD_CLIENT_ID` and `DRYAD_CLIENT_SECRET`, and run it. It streams DRIAMS-B (3.7 GB) and DRIAMS-A (86 GB) from Dryad and keeps only the binned spectra and label tables: about 2 GB in `MyDrive/specamr_data/`. If you processed the data before step 6 existed, run steps 0, 1, 2 and 6 to add the case and patient numbers. |
 | 3 | GitHub | Nothing to do: notebook 02 clones this public repo, [avipluto/specamr](https://github.com/avipluto/specamr). |
 | 4 | Colab (T4 GPU) | Run `notebooks/02_run_experiments_colab.ipynb`. Results are written to `MyDrive/specamr_results/`. |
 | 5 | paper | Copy numbers only from `specamr_results/tables/summary.md` and the `.tex` tables. |
@@ -23,7 +23,9 @@ Run `scripts/check_data.py` (step 1 of notebook 02) before any training. It show
 
 * `specamr/data.py`: loads the downloaded files, checks the Dryad SHA-256, detects antibiotic columns, encodes
   labels (I merged with R by default), drops mixed cultures (`MIX!`) and unlabelled spectra.
-* `specamr/splits.py`: the S1, S2 and S3 splits, grouped by hospital case, with a leakage check.
+* `specamr/splits.py`: the S1, S2 and S3 splits with a leakage check. Spectra are grouped by patient number
+  when the data has one, else by case number, else each spectrum is its own group (`SPECAMR_GROUP_BY` =
+  `patient`, `case` or `spectrum`).
 * `specamr/model.py`: the residual 1D CNN with FiLM, attention pooling and multi-label heads, plus the ablation
   variants.
 * `specamr/train.py`: masked, class-weighted loss, augmentation, AdamW with cosine decay, early stopping on
@@ -31,7 +33,8 @@ Run `scripts/check_data.py` (step 1 of notebook 02) before any training. It show
 * `specamr/baselines.py`: per-pair logistic regression, LightGBM and MLP.
 * `specamr/calibration.py`, `specamr/risk.py`: Platt scaling, ECE, Learn-then-Test thresholds, VME/ME/coverage
   with Clopper–Pearson intervals.
-* `specamr/metrics.py`: AUROC and AUPRC with case-grouped bootstrap intervals, and a paired bootstrap test.
+* `specamr/metrics.py`: AUROC and AUPRC with bootstrap intervals that resample the same groups, and a paired
+  bootstrap test.
 * `scripts/`: `check_data` → `run_baselines` / `run_specamr` → `run_risk` → `make_tables`.
 
 ## The paper text must change to match this code
@@ -56,7 +59,11 @@ These are decisions the draft does not state, or states differently:
    The operating points use the mean of the Platt-calibrated probabilities.
 8. **Hardware and time:** report the GPU you actually used (Colab T4) and the epoch times printed in the logs,
    not an A100.
-9. **Case-grouped splits:** claim these only if `check_data.py` reports a case column for DRIAMS-A.
+9. **Grouped splits:** `check_data.py` prints which column groups DRIAMS-A. With `patient_no` (from the
+   DRIAMS `id/{year}_strat.csv` files, added by step 6 of notebook 01) the splits are patient-grouped, which is
+   stricter than the draft's "case-grouped"; say so in Section V-B. With only `case_no`, write case-grouped.
+   With neither, remove the claim. The DRIAMS authors write these numbers as `<number>_<year>_<species>`;
+   the code keeps only the number, so one patient stays in one group across years and species.
 10. **Acknowledgment:** "the authors verified all content" must be true before submission.
 
 ## Running locally (optional)
