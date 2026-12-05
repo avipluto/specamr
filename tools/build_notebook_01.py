@@ -58,7 +58,7 @@ without downloading the spectra again.
 
 code(r'''
 # Step 0 - settings
-import os, re, json, time, shutil, subprocess, multiprocessing, tarfile
+import os, re, sys, json, time, shutil, subprocess, multiprocessing, tarfile
 from pathlib import Path
 from datetime import datetime, timezone
 from concurrent.futures import ProcessPoolExecutor
@@ -502,6 +502,69 @@ for SITE in ("B", "A"):
     entry["id_columns"] = rep | {"processed_utc": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     mpath.write_text(json.dumps(man, indent=2))
     shutil.rmtree(raw_ids)
+''')
+
+md(r'''
+## Step 7 · Optional: copy the data to Kaggle (to train there instead of Colab)
+
+Copies `MyDrive/specamr_data/` straight from Google Drive into a **private** Kaggle dataset called
+`specamr-data`, for `notebooks/02_run_experiments_kaggle.ipynb`. Nothing goes through your laptop. Running it
+again uploads a new version of the same dataset (do that after step 6 changes the metadata).
+
+This step needs neither the Dryad token nor steps 1–6; run step 0 first. Before running it:
+
+1. kaggle.com → your profile picture → **Settings → API → Create New Token**. This downloads `kaggle.json`,
+   which holds your `username` and `key`.
+2. Colab Secrets (key icon): add `KAGGLE_USERNAME` and `KAGGLE_KEY` with those two values and switch on
+   *Notebook access*. If Kaggle gave you a single API token instead, add it as `KAGGLE_API_TOKEN` (plus
+   `KAGGLE_USERNAME`).
+''')
+
+code(r'''
+# Step 7 - copy specamr_data from Google Drive to a private Kaggle dataset
+from google.colab import drive, userdata
+drive.mount("/content/drive")
+KAGGLE_SLUG = "specamr-data"
+
+def _secret(name):
+    try:
+        return userdata.get(name)
+    except Exception:
+        return None
+
+for name in ("KAGGLE_USERNAME", "KAGGLE_KEY", "KAGGLE_API_TOKEN"):
+    if _secret(name):
+        os.environ[name] = _secret(name)
+user = os.environ.get("KAGGLE_USERNAME")
+if not user or not (os.environ.get("KAGGLE_KEY") or os.environ.get("KAGGLE_API_TOKEN")):
+    raise RuntimeError("Add KAGGLE_USERNAME and KAGGLE_KEY (from kaggle.json) in Colab Secrets and switch on "
+                       "Notebook access for both.")
+subprocess.run([sys.executable, "-m", "pip", "-q", "install", "-U", "kaggle"], check=True)
+
+stage = Path("/content/kaggle_upload")
+shutil.rmtree(stage, ignore_errors=True)
+stage.mkdir()
+for f in ("driams_A_spectra.npy", "driams_A_meta.csv.gz", "driams_B_spectra.npy", "driams_B_meta.csv.gz",
+          "manifest.json", "DRIAMS_README.md"):
+    if (DRIVE_OUT / f).exists():
+        shutil.copy2(DRIVE_OUT / f, stage / f)
+print("uploading:", sorted(p.name for p in stage.iterdir()))
+(stage / "dataset-metadata.json").write_text(json.dumps({
+    "title": "SpecAMR data (DRIAMS A+B, binned_6000)", "id": f"{user}/{KAGGLE_SLUG}",
+    "licenses": [{"name": "CC0-1.0"}]}))
+
+def kaggle(*args):
+    r = subprocess.run(["kaggle", *args], capture_output=True, text=True)
+    print((r.stdout + r.stderr)[-3000:])
+    return r
+
+r = kaggle("datasets", "create", "-p", str(stage))             # private unless --public is given
+if r.returncode or "already" in (r.stdout + r.stderr).lower():
+    r = kaggle("datasets", "version", "-p", str(stage), "-m", "update from Colab")
+if r.returncode:
+    raise RuntimeError("Kaggle upload failed (see the message above).")
+print(f"Private dataset: https://www.kaggle.com/datasets/{user}/{KAGGLE_SLUG} "
+      "(Kaggle takes a few minutes to process it before notebooks can use it)")
 ''')
 
 nb = nbf.v4.new_notebook()
