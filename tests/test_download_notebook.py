@@ -173,10 +173,14 @@ def test_step6_adds_case_numbers_from_strat_files(tmp_path):
     meta = pd.DataFrame({"row": ["0", "1", "2"], "site": "A", "code": ["c3", "c1", "c2"],
                          "species": "Escherichia coli", "Ceftriaxone": ["S", "R", "S"], "year": "2015"})
     meta.to_csv(drive / "driams_A_meta.csv.gz", index=False, compression="gzip")
-    (drive / "manifest.json").write_text(json.dumps({"sites": {"A": {
-        "rows_kept": 3, "label_tables": ["DRIAMS-A/id/2015/2015_clean.csv"]}}}))
+    (drive / "manifest.json").write_text(json.dumps({"sites": {
+        "A": {"rows_kept": 3, "label_tables": ["DRIAMS-A/id/2015/2015_clean.csv"]},
+        # DRIAMS-B was processed by a version that already listed every CSV: no download needed
+        "B": {"rows_kept": 2, "csv_headers": {"DRIAMS-B/id/2018/2018_clean.csv": ["species", "code"]},
+              "case_like_columns": []}}}))
 
     exec(_cell(cells, "# Step 6"), ns)
+    assert len(responses) == 1                                             # B skipped, A downloaded
     assert responses[0].raw.bytes_read < archive.stat().st_size / 2        # stopped once past id/
     out = pd.read_csv(drive / "driams_A_meta.csv.gz", dtype=str)
     assert list(out["code"]) == ["c3", "c1", "c2"] and list(out["Ceftriaxone"]) == ["S", "R", "S"]

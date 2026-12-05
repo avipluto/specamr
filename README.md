@@ -43,6 +43,10 @@ These are decisions the draft does not state, or states differently:
 
 1. **External sites.** Only DRIAMS-B is used (C and D were skipped to save 55 GB). S3 tests one external site,
    so "4 of 9 site–pair combinations" becomes a count over 3 combinations.
+   **Dataset size:** the download kept 111,257 labelled DRIAMS-A spectra (the draft says 145,341) and 2,386
+   DRIAMS-B spectra. DRIAMS-B's label table has 5,897 rows, but the archive holds only 2,386 spectrum files and
+   all of them were matched; the other 3,511 rows have no spectrum. Use the counts `check_data.py` prints
+   after its filters (mixed cultures, unlabelled spectra), not these raw counts.
 2. **Dual-branch baseline [5] is not implemented.** Either add it using the authors' code (`maldi-nn`) under
    the same splits, or remove it from Table III and the text. Do not copy numbers from their paper into Table III.
 3. **Split fractions not given in the draft:** S2 uses 70/10/20 % (train/val/cal) of 2015–2017. DRIAMS-B is

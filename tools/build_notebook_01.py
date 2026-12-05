@@ -460,10 +460,11 @@ md(r'''
 Older versions read only the `*_clean.csv` label tables. The DRIAMS authors keep case and patient numbers in
 separate `id/{year}_strat.csv` files. This step streams the archive again but keeps only the `id/` folder and
 stops as soon as tar has passed it, then adds those columns to the metadata already on Drive (spectra are not
-touched). It skips any site whose manifest entry already has `id_columns`.
+touched). It skips a site whose manifest entry already has `id_columns`, or whose CSV files were all listed
+when it was processed and had no case or patient columns (DRIAMS-B after the 2026-12-05 re-run).
 
-DRIAMS-B (3.7 GB) goes first because it is quick. For DRIAMS-A the time depends on where `id/` sits in the
-86 GB archive: anything from a few minutes to the full 1–2 hours.
+For DRIAMS-A the time depends on where `id/` sits in the 86 GB archive: anything from a few minutes to the
+full 1–2 hours.
 ''')
 
 code(r'''
@@ -477,6 +478,9 @@ for SITE in ("B", "A"):
         print(f"DRIAMS-{SITE}: not in manifest.json, skipped"); continue
     if "id_columns" in entry and not FORCE:
         print(f"DRIAMS-{SITE}: already done: {entry['id_columns']}"); continue
+    if entry.get("csv_headers") is not None and not entry.get("case_like_columns") and not FORCE:
+        print(f"DRIAMS-{SITE}: skipped, all {len(entry['csv_headers'])} CSV file(s) in its archive were checked "
+              "when it was processed and none has case or patient columns"); continue
     TOKEN = get_token()
     precheck(SITE, TOKEN)
     raw_ids = fetch_id_folder(SITE, TOKEN)
