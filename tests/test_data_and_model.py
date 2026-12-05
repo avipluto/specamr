@@ -25,6 +25,27 @@ def test_load_detects_drugs_and_filters(toy_data_dir):
     assert x.shape == (2, 6000) and x.dtype == np.float32
 
 
+def test_drug_spellings_are_merged_across_sites(toy_data_dir, tmp_path):
+    import shutil
+    import pandas as pd
+    for f in toy_data_dir.iterdir():
+        shutil.copy2(f, tmp_path / f.name)
+    b = pd.read_csv(tmp_path / "driams_B_meta.csv.gz", dtype=str)
+    b = b.rename(columns={"Ciprofloxacin": "ciprofloxacin", "Ceftriaxone": "Ceftriaxone "})
+    b["Cotrimoxazol"] = "S"
+    b.to_csv(tmp_path / "driams_B_meta.csv.gz", index=False, compression="gzip")
+    a = pd.read_csv(tmp_path / "driams_A_meta.csv.gz", dtype=str)
+    a["Cotrimoxazole"] = "R"
+    a.to_csv(tmp_path / "driams_A_meta.csv.gz", index=False, compression="gzip")
+    ds = data.load(("A", "B"), tmp_path)
+    assert ds.drugs == ["Oxacillin", "Ceftriaxone", "Ciprofloxacin", "Cotrimoxazole"]
+    assert ds.info["drug_renames"]["B"] == {"Ceftriaxone ": "Ceftriaxone", "ciprofloxacin": "Ciprofloxacin",
+                                            "Cotrimoxazol": "Cotrimoxazole"}
+    j = ds.drug_index("Cotrimoxazole")
+    site = ds.meta["site"].to_numpy()
+    assert (ds.Y[site == "B", j] == 0).all() and (ds.Y[site == "A", j] == 1).all()
+
+
 def test_splits_are_disjoint_by_case(toy_data_dir):
     ds = data.load(("A", "B"), toy_data_dir)
     for name in ("S1", "S2", "S3"):

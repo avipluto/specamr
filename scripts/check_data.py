@@ -34,6 +34,14 @@ def main():
     print("Spectra by site and year:")
     print(m.groupby(["site", "year"]).size().to_string())
     print(f"\n{len(ds.drugs)} antibiotic columns detected (check this list by eye):\n  " + ", ".join(ds.drugs))
+    by_site = ds.info.get("drugs_by_site", {})
+    if len(by_site) > 1:
+        for site, ds_drugs in by_site.items():
+            others = set().union(*(set(v) for s, v in by_site.items() if s != site))
+            only = sorted(set(ds_drugs) - others)
+            print(f"  only in DRIAMS-{site} ({len(only)}): " + (", ".join(only) or "none"))
+    if ds.info.get("drug_renames"):
+        print("  renamed to match DRIAMS-A spelling:", ds.info["drug_renames"])
     for site, si in ds.info["sites"].items():
         print(f"DRIAMS-{site}: case column = {si['case_column']}, date column = {si['date_column']}")
     print("\nMost common species:")

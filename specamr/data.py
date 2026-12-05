@@ -28,6 +28,13 @@ RESERVED_COLUMNS = {"row", "site", "year", "source_csv", "binned_path", "spectru
                     "laboratory_species", "genus"} | set(CASE_COLUMNS) | set(DATE_COLUMNS)
 # Species strings dropped before modelling (mixed cultures).
 EXCLUDE_SPECIES_PATTERNS = ("MIX!",)
+# Same antibiotic, different spelling between sites (keys are lowercase letters only).
+DRUG_ALIASES = {"cotrimoxazol": "cotrimoxazole"}
+
+
+def drug_key(name: str) -> str:
+    k = re.sub(r"[^a-z]", "", str(name).lower())
+    return DRUG_ALIASES.get(k, k)
 
 _NON_LETTERS = re.compile(r"[^A-Z]")
 
@@ -180,17 +187,30 @@ def load(sites=("A", "B"), data_dir: Path | None = None, merge_intermediate: boo
         arrays.append(X)
         metas.append(meta)
 
+    # antibiotic columns: union over sites, in first-seen order; spellings that differ only in case,
+    # punctuation or a known alias are renamed to the first site's spelling
+    drugs: list[str] = []
+    key_to_name: dict[str, str] = {}
+    info["drugs_by_site"], info["drug_renames"] = {}, {}
+    for site, m in zip(sites, metas):
+        found = detect_drug_columns(m)
+        renames = {}
+        for c in found:
+            k = drug_key(c)
+            if k not in key_to_name:
+                key_to_name[k] = c
+                drugs.append(c)
+            elif key_to_name[k] != c and key_to_name[k] not in m.columns:
+                renames[c] = key_to_name[k]
+        if renames:
+            m.rename(columns=renames, inplace=True)
+            info["drug_renames"][site] = renames
+        info["drugs_by_site"][site] = [renames.get(c, c) for c in found]
+
     meta = pd.concat(metas, ignore_index=True, sort=False)
     offsets = np.cumsum([0] + [len(a) for a in arrays])
     site_pos = {s: i for i, s in enumerate(sites)}
     meta["global_row"] = [offsets[site_pos[s]] + r for s, r in zip(meta["site"], meta["local_row"])]
-
-    # antibiotic columns: union over sites, in first-seen order
-    drugs: list[str] = []
-    for m in metas:
-        for c in detect_drug_columns(m):
-            if c not in drugs:
-                drugs.append(c)
     Y = np.full((len(meta), len(drugs)), np.nan, dtype=np.float32)
     for j, d in enumerate(drugs):
         if d in meta.columns:
