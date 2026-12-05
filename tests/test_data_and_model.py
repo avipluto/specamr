@@ -20,7 +20,8 @@ def test_load_detects_drugs_and_filters(toy_data_dir):
     assert ds.all_verified
     assert not ds.meta["species"].str.contains("MIX!").any()
     assert ds.info["dropped_bad_spectrum"] == 2
-    assert ds.info["sites"]["A"]["case_column"] == "case_no"
+    assert ds.info["sites"]["A"]["group_column"] == "case_no"
+    assert ds.info["sites"]["B"]["group_column"] is None
     x = ds.take([0, len(ds.meta) - 1])
     assert x.shape == (2, 6000) and x.dtype == np.float32
 
@@ -44,6 +45,41 @@ def test_drug_spellings_are_merged_across_sites(toy_data_dir, tmp_path):
     j = ds.drug_index("Cotrimoxazole")
     site = ds.meta["site"].to_numpy()
     assert (ds.Y[site == "B", j] == 0).all() and (ds.Y[site == "A", j] == 1).all()
+
+
+def test_group_key():
+    assert data.group_key("12345_2016_Escherichia coli") == "12345"
+    assert data.group_key("C1_2_0") == "C1_2_0" and data.group_key(" 77 ") == "77"
+    assert data.group_key("nan_2016_Escherichia coli") is None
+    assert data.group_key(np.nan) is None and data.group_key("") is None
+
+
+def test_patient_numbers_group_across_years(toy_data_dir, tmp_path):
+    import shutil
+    import pandas as pd
+    for f in toy_data_dir.iterdir():
+        shutil.copy2(f, tmp_path / f.name)
+    a = pd.read_csv(tmp_path / "driams_A_meta.csv.gz", dtype=str)
+    i = np.arange(len(a))
+    owner = np.where(i % 8 == 3, i - 3, i)          # rows 8k (2015) and 8k+3 (2018) are one patient
+    a["patient_no"] = [f"{o}_{y}_{s}" for o, y, s in zip(owner, a["year"], a["species"])]
+    a.loc[i % 50 == 7, "patient_no"] = np.nan        # some rows without a number
+    a.to_csv(tmp_path / "driams_A_meta.csv.gz", index=False, compression="gzip")
+
+    ds = data.load(("A", "B"), tmp_path)
+    si = ds.info["sites"]["A"]
+    assert ds.info["group_by"] == "patient" and si["group_column"] == "patient_no"
+    assert si["groups_in_several_years"] > 0 and si["rows_with_group"] < si["rows"]
+    s2 = make_split(ds, "S2")
+    assert any("dropped" in n for n in s2.notes)
+    pre = np.concatenate([s2.train, s2.val, s2.cal])
+    assert not np.isin(ds.meta["case_id"].to_numpy()[s2.test], ds.meta["case_id"].to_numpy()[pre]).any()
+    for name in ("S1", "S2", "S3"):
+        check_disjoint(ds, make_split(ds, name))
+
+    assert data.load(("A",), tmp_path, group_by="case").info["sites"]["A"]["group_column"] == "case_no"
+    by_spec = data.load(("A",), tmp_path, group_by="spectrum")
+    assert by_spec.meta["case_id"].str.startswith("A:spec:").all()
 
 
 def test_splits_are_disjoint_by_case(toy_data_dir):

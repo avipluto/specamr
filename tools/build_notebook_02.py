@@ -67,8 +67,8 @@ md(r'''
 ## Step 1 · Look at the real data first
 
 Read this output before training anything. It replaces the paper's "38 pairs, 19 species, 24 antibiotics",
-says whether DRIAMS-A has case numbers (needed for the case-grouped claim), and shows the R/S counts of the
-three primary pairs in each split.
+says which column groups the splits (patient or case number; if it says none for DRIAMS-A, run step 6 of
+notebook 01 first), and shows the R/S counts of the three primary pairs in each split.
 ''')
 
 code(r'''
