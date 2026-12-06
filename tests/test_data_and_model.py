@@ -26,6 +26,20 @@ def test_load_detects_drugs_and_filters(toy_data_dir):
     assert x.shape == (2, 6000) and x.dtype == np.float32
 
 
+def test_unzipped_metadata_is_read(toy_data_dir, tmp_path):
+    """Kaggle unzips driams_*_meta.csv.gz to driams_*_meta.csv on upload."""
+    import gzip
+    import shutil
+    for f in toy_data_dir.iterdir():
+        if f.name.endswith(".csv.gz"):
+            with gzip.open(f, "rb") as src, open(tmp_path / f.name[:-3], "wb") as dst:
+                shutil.copyfileobj(src, dst)
+        else:
+            shutil.copy2(f, tmp_path / f.name)
+    a, b = data.load(("A", "B"), toy_data_dir), data.load(("A", "B"), tmp_path)
+    assert len(a.meta) == len(b.meta) and a.drugs == b.drugs and np.array_equal(a.Y, b.Y, equal_nan=True)
+
+
 def test_drug_spellings_are_merged_across_sites(toy_data_dir, tmp_path):
     import shutil
     import pandas as pd

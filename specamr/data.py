@@ -191,7 +191,9 @@ def load(sites=("A", "B"), data_dir: Path | None = None, merge_intermediate: boo
 
     for site in sites:
         spec_path = data_dir / f"driams_{site}_spectra.npy"
-        meta_path = data_dir / f"driams_{site}_meta.csv.gz"
+        # Kaggle unzips .csv.gz files when a dataset is uploaded, so accept either name
+        meta_path = next((p for p in (data_dir / f"driams_{site}_meta.csv.gz", data_dir / f"driams_{site}_meta.csv")
+                          if p.exists()), data_dir / f"driams_{site}_meta.csv.gz")
         if not spec_path.exists() or not meta_path.exists():
             raise FileNotFoundError(f"Missing {spec_path.name} or {meta_path.name} in {data_dir}. "
                                     "Run notebooks/01_download_driams_colab.ipynb first.")

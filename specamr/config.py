@@ -6,7 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# Folder with driams_{A,B}_spectra.npy, driams_{A,B}_meta.csv.gz and manifest.json
+# Folder with driams_{A,B}_spectra.npy, driams_{A,B}_meta.csv.gz (or .csv) and manifest.json
 # (made by notebooks/01_download_driams_colab.ipynb). On Colab, point this at the Drive folder:
 #   os.environ["SPECAMR_DATA"] = "/content/drive/MyDrive/specamr_data"
 DATA_DIR = Path(os.environ.get("SPECAMR_DATA", ROOT / "data"))
