@@ -64,12 +64,14 @@ for prev in sorted({Path(p).parent for p in glob.glob("/kaggle/input/**/data_sum
     shutil.copytree(prev, RESULTS, dirs_exist_ok=True)
     print("continuing from earlier results in", prev)
 
+os.chdir("/kaggle/working")                        # step out of the old copy before replacing it (re-runs)
 if CODE.exists():
     shutil.rmtree(CODE)
 r = subprocess.run(["git", "clone", "--depth", "1", REPO_URL, str(CODE)], capture_output=True, text=True)
 if r.returncode:
-    raise RuntimeError("git clone failed. Right-hand panel: Session options -> Internet -> On "
-                       "(needs a phone-verified account).\n" + r.stderr[-500:])
+    offline = any(s in r.stderr for s in ("resolve host", "unable to access", "Could not connect"))
+    raise RuntimeError("git clone failed. " + ("Right-hand panel: Session options -> Internet -> On "
+                       "(needs a phone-verified account).\n" if offline else "") + r.stderr[-500:])
 print("code:", subprocess.run(["git", "-C", str(CODE), "log", "-1", "--oneline"],
                               capture_output=True, text=True).stdout.strip())
 os.environ["SPECAMR_DATA"], os.environ["SPECAMR_RESULTS"] = str(DATA), str(RESULTS)

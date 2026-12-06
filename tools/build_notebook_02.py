@@ -36,6 +36,7 @@ CODE_ON_DRIVE = "/content/drive/MyDrive/specamr"   # fallback only
 DATA_ON_DRIVE = "/content/drive/MyDrive/specamr_data"
 RESULTS_ON_DRIVE = "/content/drive/MyDrive/specamr_results"
 
+os.chdir("/content")                               # step out of the old copy before replacing it (re-runs)
 if os.path.exists("/content/specamr"):
     shutil.rmtree("/content/specamr")
 res = subprocess.run(["git", "clone", "--depth", "1", REPO_URL, "/content/specamr"], capture_output=True, text=True)
