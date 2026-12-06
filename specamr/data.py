@@ -172,6 +172,22 @@ class DriamsData:
         return bool(self.verified) and all(self.verified.values())
 
 
+def find_meta_file(data_dir: Path, site: str) -> Path | None:
+    """driams_{site}_meta.csv.gz as notebook 01 writes it, or what Kaggle makes of it on upload: an unpacked
+    driams_{site}_meta.csv, or a folder of that name holding the table."""
+    for p in (data_dir / f"driams_{site}_meta.csv.gz", data_dir / f"driams_{site}_meta.csv"):
+        if p.is_file():
+            return p
+        if p.is_dir():
+            inner = sorted(q for q in p.rglob("*") if q.is_file() and not q.name.startswith("."))
+            csv_like = [q for q in inner if ".csv" in q.name] or inner
+            if len(csv_like) == 1:
+                return csv_like[0]
+            raise FileNotFoundError(f"{p} is a folder with {len(inner)} files; expected one table: "
+                                    + ", ".join(q.name for q in inner[:5]))
+    return None
+
+
 def load_manifest(data_dir: Path) -> dict:
     path = Path(data_dir) / "manifest.json"
     if not path.exists():
@@ -191,11 +207,9 @@ def load(sites=("A", "B"), data_dir: Path | None = None, merge_intermediate: boo
 
     for site in sites:
         spec_path = data_dir / f"driams_{site}_spectra.npy"
-        # Kaggle unzips .csv.gz files when a dataset is uploaded, so accept either name
-        meta_path = next((p for p in (data_dir / f"driams_{site}_meta.csv.gz", data_dir / f"driams_{site}_meta.csv")
-                          if p.exists()), data_dir / f"driams_{site}_meta.csv.gz")
-        if not spec_path.exists() or not meta_path.exists():
-            raise FileNotFoundError(f"Missing {spec_path.name} or {meta_path.name} in {data_dir}. "
+        meta_path = find_meta_file(data_dir, site)
+        if not spec_path.is_file() or meta_path is None:
+            raise FileNotFoundError(f"Missing driams_{site}_spectra.npy or driams_{site}_meta.csv.gz in {data_dir}. "
                                     "Run notebooks/01_download_driams_colab.ipynb first.")
         site_m = manifest.get("sites", {}).get(site, {})
         verified[site] = bool(site_m.get("sha256_verified")) and site_m.get("sha256") == KNOWN_SHA256.get(site)
@@ -205,7 +219,10 @@ def load(sites=("A", "B"), data_dir: Path | None = None, merge_intermediate: boo
                 raise RuntimeError(msg)
             warnings.warn(msg)
         X = np.load(spec_path, mmap_mode=None if in_memory else "r")
-        meta = pd.read_csv(meta_path, dtype=str, low_memory=False)
+        with open(meta_path, "rb") as fh:
+            gzipped = fh.read(2) == b"\x1f\x8b"
+        meta = pd.read_csv(meta_path, dtype=str, low_memory=False, compression="gzip" if gzipped else None)
+        info.setdefault("meta_files", {})[site] = str(meta_path.relative_to(data_dir))
         if len(meta) != len(X):
             raise ValueError(f"DRIAMS-{site}: {len(meta)} metadata rows but {len(X)} spectra")
         meta["site"] = site

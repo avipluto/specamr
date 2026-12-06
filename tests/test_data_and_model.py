@@ -39,6 +39,24 @@ def test_unzipped_metadata_is_read(toy_data_dir, tmp_path):
     a, b = data.load(("A", "B"), toy_data_dir), data.load(("A", "B"), tmp_path)
     assert len(a.meta) == len(b.meta) and a.drugs == b.drugs and np.array_equal(a.Y, b.Y, equal_nan=True)
 
+    # what Kaggle actually did: a folder named driams_A_meta.csv holding the table (unpacked or still gzipped)
+    for inner_name, packed in (("driams_A_meta.csv", False), ("data", True)):
+        d = tmp_path / f"kaggle_{inner_name}"
+        d.mkdir()
+        for f in toy_data_dir.iterdir():
+            if f.name.endswith(".csv.gz"):
+                (d / f.name[:-3]).mkdir()
+                if packed:
+                    shutil.copy2(f, d / f.name[:-3] / inner_name)
+                else:
+                    with gzip.open(f, "rb") as src, open(d / f.name[:-3] / inner_name, "wb") as dst:
+                        shutil.copyfileobj(src, dst)
+            else:
+                shutil.copy2(f, d / f.name)
+        c = data.load(("A", "B"), d)
+        assert np.array_equal(a.Y, c.Y, equal_nan=True) and list(a.meta["case_id"]) == list(c.meta["case_id"])
+        assert c.info["meta_files"]["A"].replace("\\", "/") == f"driams_A_meta.csv/{inner_name}"
+
 
 def test_drug_spellings_are_merged_across_sites(toy_data_dir, tmp_path):
     import shutil
