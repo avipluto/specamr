@@ -86,7 +86,10 @@ These are decisions the draft does not state, or states differently:
    DRIAMS `id/{year}_strat.csv` files, added by step 6 of notebook 01) the splits are patient-grouped, which is
    stricter than the draft's "case-grouped"; say so in Section V-B. With only `case_no`, write case-grouped.
    With neither, remove the claim. The DRIAMS authors write these numbers as `<number>_<year>_<species>`;
-   the code keeps only the number, so one patient stays in one group across years and species.
+   the code keeps only the number, so one patient stays in one group across years and species. About a quarter
+   of DRIAMS-A rows have no patient number. Such a row joins its patient through its case number when that case
+   belongs to exactly one patient; otherwise it is grouped by its case number, and with neither number it is its
+   own group. Report the "kept … spectra: placed by patient / case / spectrum" line from `check_data.py`.
 10. **Acknowledgment:** "the authors verified all content" must be true before submission.
 
 ## Running locally (optional)

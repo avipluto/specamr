@@ -46,9 +46,19 @@ def main():
     print(f"\nSplit groups (group_by = {ds.info['group_by']}):")
     for site, si in ds.info["sites"].items():
         if si["group_column"]:
-            print(f"  DRIAMS-{site}: grouped by {si['group_kind']} number (column {si['group_column']}): "
-                  f"{si['rows_with_group']:,} of {si['rows']:,} rows have one, {si['n_groups']:,} groups, "
+            via = si["rows_via"]
+            print(f"  DRIAMS-{site}: grouped by {si['group_kind']} number (column {si['group_column']})"
+                  + (f", rows without one fall back to {', '.join(si['fallback_columns'])}" if si["fallback_columns"]
+                     else "") + ":")
+            print(f"    all {si['rows']:,} rows: " + ", ".join(f"{n:,} placed by {k}" for k, n in via.items())
+                  + f"; {si['n_groups']:,} groups, largest {si['largest_group']:,} spectra, "
                   f"{si['groups_in_several_years']:,} groups appear in more than one year")
+            if si["fallback_columns"]:
+                print(f"    {si['fallback_joined_first']:,} rows without a {si['group_kind']} number joined their "
+                      f"{si['group_kind']} through the fallback number; {si['fallback_ambiguous']:,} rows had a "
+                      f"fallback number shared by several {si['group_kind']}s (kept as their own group)")
+            kept = m.loc[m["site"] == site, "group_via"].value_counts()
+            print(f"    kept {int(kept.sum()):,} spectra: " + ", ".join(f"{int(n):,} placed by {k}" for k, n in kept.items()))
         else:
             print(f"  DRIAMS-{site}: no case or patient numbers, every spectrum is its own group")
         print(f"  DRIAMS-{site}: date column = {si['date_column']}")

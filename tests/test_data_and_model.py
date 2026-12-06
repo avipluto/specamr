@@ -86,6 +86,17 @@ def test_group_key():
     assert data.group_key(np.nan) is None and data.group_key("") is None
 
 
+def test_fallback_groups():
+    p = ["1", "1", None, None, None, "2", None]
+    c = ["a", "b", "a", "z", None, "y", "y"]
+    labels, via, amb = data._fallback_groups([p, c], ["patient", "case"])
+    assert labels == ["patient:1", "patient:1", "patient:1", "case:z", None, "patient:2", "patient:2"]
+    assert via == ["patient", "patient", "case", "case", "spectrum", "patient", "case"] and amb == 0
+    # a case number shared by two patients neither merges them nor picks one of them
+    labels, via, amb = data._fallback_groups([["1", "2", None], ["a", "a", "a"]], ["patient", "case"])
+    assert labels == ["patient:1", "patient:2", "case:a"] and amb == 1
+
+
 def test_patient_numbers_group_across_years(toy_data_dir, tmp_path):
     import shutil
     import pandas as pd
@@ -101,7 +112,12 @@ def test_patient_numbers_group_across_years(toy_data_dir, tmp_path):
     ds = data.load(("A", "B"), tmp_path)
     si = ds.info["sites"]["A"]
     assert ds.info["group_by"] == "patient" and si["group_column"] == "patient_no"
-    assert si["groups_in_several_years"] > 0 and si["rows_with_group"] < si["rows"]
+    assert si["groups_in_several_years"] > 0 and si["fallback_columns"] == ["case_no"]
+    # rows without a patient number join the patient of the other row with the same case number
+    n_missing = int((i % 50 == 7).sum())
+    assert si["rows_via"]["case"] == si["fallback_joined_first"] == n_missing and si["fallback_ambiguous"] == 0
+    assert si["rows_with_group"] == si["rows"]
+    assert not ds.meta["case_id"].str.startswith("A:case:").any()
     s2 = make_split(ds, "S2")
     assert any("dropped" in n for n in s2.notes)
     pre = np.concatenate([s2.train, s2.val, s2.cal])

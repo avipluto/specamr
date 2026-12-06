@@ -49,6 +49,38 @@ def group_key(value) -> str | None:
     return None if s.lower() in ("", "nan", "none") else s
 
 
+def _fallback_groups(key_columns: list[list], kinds: list[str]) -> tuple[list, list, int]:
+    """Group rows by the first column that has a key; later columns only fill in rows without one.
+
+    key_columns[j][i] is row i's key in column j (None if missing), kinds[j] names column j (e.g. patient, case).
+    A row without a patient number but with a case number joins the patient that this case number belongs to in
+    other rows, if that patient is unique; otherwise it is grouped by the case number. Patient groups are never
+    merged with each other, so a reused case number cannot chain patients into one huge group.
+    Returns per-row labels "<kind>:<key>" (None if the row has no key at all), the kind of key that placed each
+    row ("spectrum" if none) and how many rows had a case number shared by several patients.
+    """
+    n = len(key_columns[0])
+    labels: list = [None] * n
+    via = ["spectrum"] * n
+    ambiguous = 0
+    for keys, kind in zip(key_columns, kinds):
+        owner: dict = {}
+        for i, k in enumerate(keys):
+            if k is not None and labels[i] is not None:
+                owner.setdefault(k, set()).add(labels[i])
+        for i, k in enumerate(keys):
+            if k is None or labels[i] is not None:
+                continue
+            found = owner.get(k, ())
+            if len(found) == 1:
+                labels[i] = next(iter(found))
+            else:
+                labels[i] = f"{kind}:{k}"
+                ambiguous += len(found) > 1
+            via[i] = kind
+    return labels, via, ambiguous
+
+
 # Species strings dropped before modelling (mixed cultures).
 EXCLUDE_SPECIES_PATTERNS = ("MIX!",)
 # Same antibiotic, different spelling between sites (keys are lowercase letters only).
@@ -270,37 +302,53 @@ def load(sites=("A", "B"), data_dir: Path | None = None, merge_intermediate: boo
     ok = meta["spectrum_ok"].astype(str).str.lower().isin(["true", "1"]) if "spectrum_ok" in meta.columns \
         else pd.Series(True, index=meta.index)
 
-    # groups for splits and the bootstrap (column name kept as case_id): per site, the first column of
-    # GROUP_CHOICES[group_by] that has values; rows without a value become their own group
+    # groups for splits and the bootstrap (column name kept as case_id), per site: the first column of
+    # GROUP_CHOICES[group_by] that has values, with the later ones filling in rows that lack it (a row without a
+    # patient number joins its patient through its case number, see _fallback_groups). Rows with none of the
+    # numbers become their own group.
     group_by = group_by or config.GROUP_BY
     if group_by not in GROUP_CHOICES:
         raise ValueError(f"group_by must be one of {list(GROUP_CHOICES)}, not {group_by!r}")
     info["group_by"] = group_by
     group = pd.Series([None] * len(meta), index=meta.index, dtype=object)
+    group_via = pd.Series("spectrum", index=meta.index, dtype=object)
+    year_col = meta["year"] if "year" in meta.columns else pd.Series("", index=meta.index)
     for site in sites:
         in_site = meta["site"] == site
-        col, kind = None, None
+        used = []                                   # (kind, column) in order of preference
         for k, cands in GROUP_CHOICES[group_by]:
             c = _find_column(meta.columns, cands)
             if c and meta.loc[in_site, c].notna().any():
-                col, kind = c, k
-                break
-        site_info = {"rows": int(in_site.sum()), "group_column": col, "group_kind": kind, "date_column": date_col}
-        if col:
-            keys = meta[col].map(group_key).where(in_site)
-            has = keys.notna()
-            group[has] = site + ":" + kind + ":" + keys[has]
-            year_col = meta["year"] if "year" in meta.columns else pd.Series("", index=meta.index)
-            per_group = year_col[has].groupby(keys[has]).nunique()
+                used.append((k, c))
+        site_info = {"rows": int(in_site.sum()), "group_column": used[0][1] if used else None,
+                     "group_kind": used[0][0] if used else None,
+                     "fallback_columns": [c for _, c in used[1:]], "date_column": date_col}
+        if used:
+            idx = meta.index[in_site]
+            keys = [meta.loc[idx, c].map(group_key) for _, c in used]
+            labels, via, ambiguous = _fallback_groups([k.tolist() for k in keys], [k for k, _ in used])
+            labels = pd.Series(labels, index=idx, dtype=object)
+            has = labels.notna()
+            group[idx[has.to_numpy()]] = site + ":" + labels[has]
+            group_via[idx] = via
+            per_group = year_col[idx][has].groupby(labels[has]).nunique()
+            sizes = labels[has].value_counts()
             site_info.update(rows_with_group=int(has.sum()), n_groups=int(len(per_group)),
-                             groups_in_several_years=int((per_group > 1).sum()))
+                             groups_in_several_years=int((per_group > 1).sum()),
+                             largest_group=int(sizes.max()) if len(sizes) else 0,
+                             rows_via={k: int((np.asarray(via) == k).sum()) for k in [k for k, _ in used] + ["spectrum"]},
+                             fallback_ambiguous=int(ambiguous),
+                             fallback_joined_first=int(sum(v not in (used[0][0], "spectrum") and lab is not None
+                                                           and lab.startswith(used[0][0] + ":")
+                                                           for v, lab in zip(via, labels))))
         info["sites"][site] = site_info
-        if site == "A" and not col and group_by != "spectrum":
+        if site == "A" and not used and group_by != "spectrum":
             warnings.warn("DRIAMS-A has no case or patient numbers: splits fall back to one group per spectrum, "
                           "so the paper must not claim case- or patient-grouped splits.")
     out["has_group"] = group.notna().to_numpy()
     out["case_id"] = np.where(out["has_group"], group.to_numpy(),
                               (meta["site"] + ":spec:" + out["code"]).to_numpy())
+    out["group_via"] = group_via.to_numpy()     # the best number this row has itself: patient, case or spectrum
 
     # filters (counted so they can be reported)
     keep = ok.to_numpy().copy()
