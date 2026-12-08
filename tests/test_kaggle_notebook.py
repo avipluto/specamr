@@ -63,6 +63,32 @@ def test_commands_use_real_flags_and_run_lr_once(tmp_path, monkeypatch):
     assert any("make_tables.py" in c for c in shell)
 
 
+def test_minimal_plan(tmp_path, monkeypatch):
+    """tools/kaggle_minimal.py: 3 seeds, ablations on S1 only, real flags, fine-tuning after the S3 models."""
+    ns = _helpers(tmp_path, monkeypatch)
+    batches, shell = [], []
+    ns["run_jobs"] = lambda jobs: batches.append(list(jobs))
+    ns["sh"] = lambda cmd, must_pass=False: shell.append(cmd) or 0
+    exec((ROOT / "tools" / "kaggle_minimal.py").read_text(encoding="utf-8"), ns)
+
+    jobs = [cmd for b in batches for _, cmd in b]
+    sources = {p.name: p.read_text(encoding="utf-8") for p in (ROOT / "scripts").glob("*.py")}
+    for cmd in jobs + shell:
+        script = re.search(r"scripts/(\w+\.py)", cmd)
+        for flag in re.findall(r"(--[a-z][a-z-]*)", cmd) if script else []:
+            assert f'"{flag}"' in sources[script.group(1)] + sources["_common.py"], (flag, cmd)
+    assert ns["SEEDS"] == [0, 1, 2] and not any(f"--seeds {s}" in c for c in jobs for s in (3, 4))
+    base = [c for c in jobs if "run_baselines.py" in c and "--no-merge" not in c]
+    assert len(base) == 9 and all(("--models" in c) == ("--seeds 0 " not in c) for c in base)
+    assert not any("--split S3 --variant" in c and v in c for c in jobs
+                   for v in ("nospecies", "onehot", "perspecies", "pairheads", "noaug"))
+    # (perpair_cnn + full) x 3 splits, finetune, 5 ablations on S1, noI: 3 seeds each
+    assert sum("--variant" in c for c in jobs) == 3 * (2 * 3 + 1 + 5 + 1)
+    finetune = next(i for i, b in enumerate(batches) if any("finetune" in c for _, c in b))
+    assert finetune > max(i for i, b in enumerate(batches) if any("--split S3 --variant full" in c for _, c in b))
+    assert sum("make_tables.py" in c for c in shell) == 3
+
+
 def test_scheduler_uses_both_gpus_and_respects_budget(tmp_path, monkeypatch):
     ns = _helpers(tmp_path, monkeypatch)
     show_gpu = f'"{sys.executable}" -c "import os; print(\'gpu\', os.environ[\'CUDA_VISIBLE_DEVICES\'])"'
