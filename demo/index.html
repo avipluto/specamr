@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SpecAMR · live demo</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666;
+  --grid: #e7e7e7; --axis: #c2c2c2; --ring: rgba(11,11,11,0.10); --hover: rgba(11,11,11,0.04);
+  --sus: #257de0; --res: #ec4647; --mid: #efefef;           /* diverging pair: susceptible <-> resistant */
+  --sus-wash: rgba(37,125,224,0.14); --res-wash: rgba(236,70,71,0.14);
+  --line: #4d4d4d; --att: 106,76,226;                       /* spectrum ink; attention = violet, opacity ramp */
+  --good: #0aac23; --good-text: #006c10; --warning: #fbb315; --critical: #dc3c3d;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+    --grid: #303030; --axis: #474747; --ring: rgba(255,255,255,0.10); --hover: rgba(255,255,255,0.05);
+    --sus: #338ced; --res: #eb6263; --mid: #383838;
+    --sus-wash: rgba(51,140,237,0.20); --res-wash: rgba(235,98,99,0.20);
+    --line: #c4c4c4; --att: 152,135,239; --good-text: #53c556;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.viz-root { min-height: 100vh; background: var(--page); color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 18px 28px 14px; }
+header h1 { font-size: 20px; margin: 0; font-weight: 650; letter-spacing: -0.01em; }
+header h1 span { color: var(--ink-2); font-weight: 450; }
+header p { margin: 2px 0 0; color: var(--ink-2); max-width: 760px; }
+.chip { margin-left: auto; border: 1px solid var(--ring); background: var(--surface); border-radius: 999px;
+  padding: 5px 12px; color: var(--ink-2); font-size: 12.5px; white-space: nowrap; }
+.banner { margin: 0 28px 12px; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--ring);
+  background: var(--surface); display: flex; gap: 10px; align-items: flex-start; }
+.banner .icon { flex: none; width: 18px; height: 18px; border-radius: 50%; background: var(--warning);
+  color: #0b0b0b; font-weight: 700; font-size: 12px; display: grid; place-items: center; }
+.layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 18px; padding: 0 28px 28px; }
+@media (max-width: 960px) { .layout { grid-template-columns: 1fr; } }
+.card { background: var(--surface); border: 1px solid var(--ring); border-radius: 12px; padding: 16px 18px; }
+.card + .card { margin-top: 14px; }
+.card h3 { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
+.sub { color: var(--ink-2); font-size: 12.5px; margin: 0 0 10px; }
+aside .card { position: sticky; top: 12px; }
+.list { max-height: 52vh; overflow: auto; margin: 0 -8px; }
+.group { font-size: 12px; color: var(--ink-2); font-style: italic; padding: 10px 8px 4px; }
+.item { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%;
+  border: 0; background: none; color: inherit; font: inherit; text-align: left; padding: 6px 8px;
+  border-radius: 8px; cursor: pointer; }
+.item:hover { background: var(--hover); }
+.item[aria-current="true"] { background: var(--hover); box-shadow: inset 2px 0 0 var(--ink); }
+.item .code { font-variant-numeric: tabular-nums; font-size: 12.5px; }
+.item .tags { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.tag { font-size: 11px; color: var(--ink-2); display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+.dot.R { background: var(--res); } .dot.S { background: var(--sus); }
+.dot.wait { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ink-2); }
+.upload { border-top: 1px solid var(--grid); margin-top: 12px; padding-top: 12px; display: grid; gap: 8px; }
+select, input[type=file], button.go { font: inherit; font-size: 12.5px; color: var(--ink); }
+select { background: var(--surface); border: 1px solid var(--ring); border-radius: 8px; padding: 5px 8px; }
+button.go { background: var(--ink); color: var(--surface); border: 0; border-radius: 8px; padding: 6px 12px;
+  cursor: pointer; justify-self: start; }
+.err { color: var(--critical); font-size: 12.5px; min-height: 1em; }
+.iso { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin-bottom: 12px; }
+.iso h2 { margin: 0; font-size: 22px; font-weight: 600; font-style: italic; }
+.iso .meta { color: var(--ink-2); font-size: 13px; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; margin-bottom: 12px; }
+.seg { display: inline-flex; border: 1px solid var(--ring); border-radius: 10px; padding: 2px; background: var(--surface); }
+.seg button { font: inherit; font-size: 12.5px; border: 0; background: none; color: var(--ink-2);
+  padding: 5px 12px; border-radius: 8px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--surface); }
+.timing { color: var(--ink-2); font-size: 12.5px; }
+.stats { display: flex; gap: 22px; flex-wrap: wrap; margin-left: auto; }
+.stat { font-size: 12px; color: var(--ink-2); }
+.stat b { display: block; font-size: 18px; color: var(--ink); font-weight: 600; }
+#chart { position: relative; }
+#chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.tick { fill: var(--ink-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+.tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--ring);
+  border-radius: 8px; padding: 7px 10px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,0.08);
+  white-space: nowrap; display: none; z-index: 2; }
+.tip b { font-size: 13px; }
+.tip .k { color: var(--ink-2); }
+.peaks { color: var(--ink-2); font-size: 12.5px; margin: 8px 0 0; }
+.tablewrap { overflow-x: auto; }
+table { width: 100%; min-width: 760px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th { text-align: left; font-size: 12px; font-weight: 500; color: var(--ink-2); padding: 6px 10px 8px 0;
+  border-bottom: 1px solid var(--grid); }
+td { padding: 9px 10px 9px 0; border-bottom: 1px solid var(--grid); vertical-align: middle; font-size: 13px; }
+tr:last-child td { border-bottom: 0; }
+tbody tr:hover { background: var(--hover); }
+td.drug { font-weight: 550; }
+td.drug small { display: block; font-weight: 400; color: var(--ink-2); font-size: 11.5px; }
+.pcell { display: flex; align-items: center; gap: 10px; }
+.pcell svg { flex: none; }
+.pval { min-width: 34px; font-weight: 600; }
+.call { display: inline-flex; align-items: center; gap: 6px; font-weight: 550; }
+.why { display: block; color: var(--ink-2); font-size: 11.5px; font-weight: 400; margin-top: 2px; }
+.agree { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
+.agree .i { width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; color: #fff;
+  font-size: 10px; font-weight: 700; flex: none; }
+.agree.ok .i { background: var(--good); } .agree.ok { color: var(--good-text); }
+.agree.bad .i { background: var(--critical); } .agree.bad { color: var(--critical); }
+.perf { color: var(--ink-2); font-size: 12px; }
+.legend { display: flex; gap: 16px; flex-wrap: wrap; color: var(--ink-2); font-size: 12px; margin: 0 0 10px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 18px; height: 8px; border-radius: 2px; display: inline-block; }
+.how ul { margin: 6px 0 0; padding-left: 18px; color: var(--ink-2); }
+.how li { margin: 3px 0; }
+.how b { color: var(--ink); font-weight: 550; }
+footer { color: var(--ink-2); font-size: 12px; padding: 0 28px 24px; }
+.loading { opacity: 0.55; transition: opacity 0.15s; }
+:focus-visible { outline: 2px solid var(--sus); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<div class="viz-root">
+  <header>
+    <div>
+      <h1>SpecAMR <span>· live demo</span></h1>
+      <p>Predicts antibiotic resistance from the MALDI-TOF spectrum already measured for species identification,
+        and reports a result only where a risk-controlled threshold allows it. Everything else waits for standard
+        susceptibility testing (AST).</p>
+    </div>
+    <div class="chip" id="chip">loading model…</div>
+  </header>
+  <div class="banner" id="banner" hidden><span class="icon" aria-hidden="true">!</span>
+    <div><b>Smoke-test pack.</b> This model was trained on toy data to check the code. Nothing shown is a result.</div></div>
+  <div class="layout">
+    <aside>
+      <div class="card">
+        <h3>Held-out test isolates</h3>
+        <p class="sub" id="listnote">Drawn at random from the test split: never used for training, calibration or thresholds.</p>
+        <div class="list" id="list" role="list"></div>
+        <form class="upload" id="upload">
+          <h3>Try your own spectrum</h3>
+          <p class="sub" style="margin:0">A DRIAMS <code>binned_6000</code> text file and its species from routine identification.</p>
+          <select id="species" aria-label="Species"></select>
+          <input type="file" id="file" accept=".txt,.csv,text/plain" aria-label="Spectrum file">
+          <button class="go" type="submit">Predict</button>
+          <div class="err" id="err" role="alert"></div>
+        </form>
+      </div>
+    </aside>
+    <main id="main">
+      <div class="iso"><h2 id="title">–</h2><span class="meta" id="meta"></span></div>
+      <div class="controls">
+        <div class="seg" role="group" aria-label="Operating point" id="ops"></div>
+        <span class="timing" id="timing"></span>
+        <div class="stats" id="stats"></div>
+      </div>
+      <div class="card">
+        <h3>Spectrum and attention</h3>
+        <p class="sub">Intensity over mass-to-charge (m/z, 2,000–20,000 Da). The violet strip shows where the
+          network's attention pooling looked; it is shared by all antibiotics.</p>
+        <div id="chart"><div class="tip" id="tip"></div></div>
+        <p class="peaks" id="peaks"></p>
+      </div>
+      <div class="card">
+        <h3>Antibiotics modelled for this species</h3>
+        <div class="legend">
+          <span><i class="sw" style="background:var(--sus-wash);box-shadow:inset 0 0 0 1px var(--sus)"></i>report susceptible below t<sub>S</sub></span>
+          <span><i class="sw" style="background:var(--mid)"></i>wait for AST</span>
+          <span><i class="sw" style="background:var(--res-wash);box-shadow:inset 0 0 0 1px var(--res)"></i>report resistant above t<sub>R</sub></span>
+          <span><i class="dot" style="background:var(--ink)"></i>calibrated probability of resistance</span>
+        </div>
+        <div class="tablewrap"><table>
+          <thead><tr><th>Antibiotic</th><th>P(resistant)</th><th>Call</th><th>Lab result</th><th>This pair on the test split</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table></div>
+      </div>
+      <div class="card how">
+        <h3>How to read this</h3>
+        <ul>
+          <li><b>One network for all species.</b> The species from routine identification modulates every stage of
+            the 1D CNN (FiLM). The probability is the mean of the Platt-calibrated outputs of the seeds.</li>
+          <li><b>Thresholds with a guarantee.</b> For each species–drug pair, t<sub>S</sub> was chosen on a separate
+            calibration split with Learn-then-Test so the very major error rate (resistant reported as susceptible)
+            stays below α with probability 1−δ. OP-F: α = 7.5%, δ = 0.025. OP-S: α = 1.5%, δ = 0.05.</li>
+          <li><b>Not certifiable</b> means the calibration split had too few resistant isolates for any
+            susceptible call at that target (199 for OP-S, 48 for OP-F), so the pair always waits for AST.</li>
+          <li>Research software on public DRIAMS data. Not for clinical use.</li>
+        </ul>
+      </div>
+    </main>
+  </div>
+  <footer id="footer"></footer>
+</div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const NS = "http://www.w3.org/2000/svg";
+function el(tag, attrs = {}, ...kids) {
+  const n = tag.startsWith("svg:") ? document.createElementNS(NS, tag.slice(4)) : document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "text") n.textContent = v;
+    else if ((k === "fill" || k === "stroke") && String(v).includes("var(")) n.style[k] = v;  // CSS vars need style
+    else n.setAttribute(k, v);
+  }
+  for (const k of kids) if (k != null) n.append(k);
+  return n;
+}
+const fmtP = (p) => p.toFixed(2);
+const pct = (x, d = 1) => (x == null ? "–" : (100 * x).toFixed(d) + "%");
+const OP_LABEL = { "OP-F": "OP-F · VME ≤ 7.5%", "OP-S": "OP-S · VME ≤ 1.5%" };
+const MIN_NR = { "OP-F": 48, "OP-S": 199 };
+let INFO = null, CUR = null, OP = "OP-F";
+
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+
+function renderSidebar() {
+  const list = $("list"); list.replaceChildren();
+  const bySpecies = new Map();
+  for (const e of INFO.examples) {
+    if (!bySpecies.has(e.species)) bySpecies.set(e.species, []);
+    bySpecies.get(e.species).push(e);
+  }
+  const primary = new Map(INFO.primary_pairs.map(([s, d]) => [s, d]));
+  const order = INFO.primary_pairs.map(([s]) => s);
+  const rank = (s) => (order.includes(s) ? order.indexOf(s) : order.length);
+  const groups = [...bySpecies].sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b));
+  for (const [sp, items] of groups) {
+    list.append(el("div", { class: "group", text: sp }));
+    for (const e of items) {
+      const drug = primary.get(sp) || Object.keys(e.labels)[0];
+      const lab = drug ? e.labels[drug] : null;
+      const tags = el("span", { class: "tags" });
+      if (lab) tags.append(el("span", { class: "tag" }, el("i", { class: "dot " + lab }), `${drug} ${lab}`));
+      const b = el("button", { class: "item", type: "button", role: "listitem", "data-id": e.id },
+        el("span", { class: "code", text: `${e.code}${e.year ? " · " + e.year : ""}` }), tags);
+      b.addEventListener("click", () => loadExample(e.id));
+      list.append(b);
+    }
+  }
+  const sel = $("species"); sel.replaceChildren();
+  for (const s of INFO.species) sel.append(el("option", { value: s, text: s }));
+}
+
+function renderOps() {
+  const box = $("ops"); box.replaceChildren();
+  const ops = Object.keys(INFO.operating_points).sort((a, b) => (a === "OP-F" ? -1 : b === "OP-F" ? 1 : a.localeCompare(b)));
+  for (const op of ops) {
+    const b = el("button", { type: "button", "aria-pressed": String(op === OP), text: OP_LABEL[op] || op });
+    b.addEventListener("click", () => { OP = op; renderOps(); if (CUR) renderPredictions(CUR); });
+    box.append(b);
+  }
+}
+
+async function loadExample(id) {
+  for (const b of document.querySelectorAll(".item")) b.setAttribute("aria-current", String(+b.dataset.id === id));
+  $("main").classList.add("loading");
+  try { show(await api(`/api/example?id=${id}`)); } finally { $("main").classList.remove("loading"); }
+}
+
+function show(res) {
+  CUR = res;
+  $("title").textContent = res.species;
+  const e = res.example;
+  $("meta").textContent = e
+    ? `${e.code}${e.year ? " · " + e.year : ""} · ${e.sampled_for} · species input: ${res.encoding}`
+    : `uploaded spectrum · species input: ${res.encoding}`;
+  $("timing").textContent = `computed live in ${res.ms.toFixed(0)} ms on this CPU (${res.n_seeds} seeds)`;
+  drawSpectrum(res);
+  renderPredictions(res);
+}
+
+/* ---------------------------------------------------------------- spectrum + attention strip */
+function drawSpectrum(res) {
+  const box = $("chart"); const tip = $("tip");
+  box.querySelector("svg")?.remove();
+  const W = Math.max(520, Math.round(box.clientWidth || 800)), H = 250;
+  const m = { l: 56, r: 12, t: 8, b: 52 }, stripH = 14, plotH = H - m.t - m.b - stripH - 10;
+  const y0 = m.t + plotH;
+  const I = res.spectrum.intensity, n = I.length, start = res.spectrum.mz_start, bin = res.spectrum.bin_da;
+  const mzMax = start + n * bin;
+  const X = (mz) => m.l + (mz - start) / (mzMax - start) * (W - m.l - m.r);
+  let ymax = 0; for (const v of I) if (v > ymax) ymax = v;
+  ymax = ymax > 0 ? ymax * 1.06 : 1;
+  const Y = (v) => y0 - Math.max(0, v) / ymax * plotH;
+  const svg = el("svg:svg", { viewBox: `0 0 ${W} ${H}`, role: "img",
+    "aria-label": `Spectrum of the ${res.species} isolate with attention weights` });
+  // grid + y ticks
+  const yt = niceTicks(ymax, 4);
+  for (const v of yt) {
+    svg.append(el("svg:line", { x1: m.l, x2: W - m.r, y1: Y(v), y2: Y(v), stroke: "var(--grid)", "stroke-width": 1 }));
+    svg.append(el("svg:text", { x: m.l - 8, y: Y(v) + 4, "text-anchor": "end", class: "tick", text: fmtTick(v) }));
+  }
+  svg.append(el("svg:text", { x: 14, y: m.t + plotH / 2, class: "tick",
+    transform: `rotate(-90 14 ${m.t + plotH / 2})`, "text-anchor": "middle", text: "intensity" }));
+  // spectrum: max per pixel column keeps every peak
+  const cols = Math.round(W - m.l - m.r); const pts = [];
+  for (let c = 0; c < cols; c++) {
+    const a = Math.floor(c / cols * n), b = Math.max(a + 1, Math.floor((c + 1) / cols * n));
+    let v = 0; for (let i = a; i < b; i++) if (I[i] > v) v = I[i];
+    pts.push(`${(m.l + c + 0.5).toFixed(1)},${Y(v).toFixed(1)}`);
+  }
+  svg.append(el("svg:polyline", { points: pts.join(" "), fill: "none", stroke: "var(--line)",
+    "stroke-width": 1.4, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+  svg.append(el("svg:line", { x1: m.l, x2: W - m.r, y1: y0, y2: y0, stroke: "var(--axis)", "stroke-width": 1 }));
+  // attention strip (one violet hue, opacity = weight / max weight)
+  const A = res.attention, sy = y0 + 10;
+  const amax = Math.max(...A.weight), half = (A.mz[1] - A.mz[0]) / 2 || 48;
+  svg.append(el("svg:rect", { x: m.l, y: sy, width: W - m.l - m.r, height: stripH, rx: 3, fill: "var(--mid)" }));
+  A.weight.forEach((w, j) => {
+    const x1 = X(Math.max(start, A.mz[j] - half)), x2 = X(Math.min(mzMax, A.mz[j] + half));
+    svg.append(el("svg:rect", { x: x1, y: sy, width: Math.max(0.5, x2 - x1), height: stripH,
+      fill: `rgba(var(--att),${(0.08 + 0.92 * w / amax).toFixed(3)})` }));
+  });
+  svg.append(el("svg:text", { x: m.l - 8, y: sy + 11, "text-anchor": "end", class: "tick", text: "attention" }));
+  // x ticks
+  for (let mz = 2000; mz <= 20000; mz += 2000) {
+    svg.append(el("svg:line", { x1: X(mz), x2: X(mz), y1: sy + stripH + 2, y2: sy + stripH + 6, stroke: "var(--axis)" }));
+    svg.append(el("svg:text", { x: X(mz), y: sy + stripH + 19, "text-anchor": "middle", class: "tick",
+      text: `${mz / 1000}K` }));
+  }
+  svg.append(el("svg:text", { x: (m.l + W - m.r) / 2, y: H - 4, "text-anchor": "middle", class: "tick", text: "m/z (Da)" }));
+  // crosshair
+  const cross = el("svg:line", { y1: m.t, y2: sy + stripH, stroke: "var(--ink-2)", "stroke-width": 1, visibility: "hidden" });
+  const hit = el("svg:rect", { x: m.l, y: m.t, width: W - m.l - m.r, height: sy + stripH - m.t, fill: "transparent" });
+  svg.append(cross, hit);
+  const total = A.weight.reduce((s, w) => s + w, 0);
+  hit.addEventListener("pointermove", (ev) => {
+    const r = svg.getBoundingClientRect(), sx = (ev.clientX - r.left) * W / r.width;
+    const mz = start + (sx - m.l) / (W - m.l - m.r) * (mzMax - start);
+    const i = Math.min(n - 1, Math.max(0, Math.floor((mz - start) / bin)));
+    let j = 0; while (j < A.mz.length - 1 && A.mz[j] + half < mz) j++;
+    cross.setAttribute("x1", sx); cross.setAttribute("x2", sx); cross.setAttribute("visibility", "visible");
+    tip.replaceChildren(el("b", { text: `${Math.round(start + (i + 0.5) * bin).toLocaleString()} Da` }), el("br"),
+      el("span", { class: "k", text: "intensity " }), document.createTextNode(fmtTick(I[i])), el("br"),
+      el("span", { class: "k", text: "attention " }), document.createTextNode(pct(A.weight[j] / total)));
+    tip.style.display = "block";
+    const px = (ev.clientX - r.left), left = px + 14 + tip.offsetWidth > r.width ? px - tip.offsetWidth - 14 : px + 14;
+    tip.style.left = left + "px"; tip.style.top = "8px";
+  });
+  hit.addEventListener("pointerleave", () => { cross.setAttribute("visibility", "hidden"); tip.style.display = "none"; });
+  box.prepend(svg);
+  const top = A.weight.map((w, j) => [w, A.mz[j]]).sort((a, b) => b[0] - a[0]).slice(0, 5);
+  $("peaks").textContent = "Highest attention: " + top.map(([w, mz]) =>
+    `${Math.round(mz - half).toLocaleString()}–${Math.round(mz + half).toLocaleString()} Da (${pct(w / total)})`).join(", ");
+}
+function niceTicks(max, k) {
+  const raw = max / k, mag = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / mag;
+  const step = (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * mag, out = [];
+  for (let v = 0; v <= max + 1e-12; v += step) out.push(+v.toPrecision(6));
+  return out;
+}
+function fmtTick(v) { return v === 0 ? "0" : Math.abs(v) >= 0.01 ? +v.toPrecision(3) + "" : v.toExponential(1); }
+
+/* ---------------------------------------------------------------- predictions table */
+function track(p, t) {
+  const W = 200, H = 26, x = (v) => 6 + v * (W - 12);
+  const s = el("svg:svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, "aria-hidden": "true" });
+  const y = 10, h = 7;
+  s.append(el("svg:rect", { x: x(0), y, width: x(1) - x(0), height: h, rx: 3.5, fill: "var(--mid)" }));
+  if (t && t.t_S > 0) s.append(el("svg:rect", { x: x(0), y, width: x(t.t_S) - x(0), height: h, rx: 3.5, fill: "var(--sus-wash)" }));
+  if (t && t.t_R < 1) s.append(el("svg:rect", { x: x(t.t_R), y, width: x(1) - x(t.t_R), height: h, rx: 3.5, fill: "var(--res-wash)" }));
+  if (t && t.t_S > 0) s.append(el("svg:line", { x1: x(t.t_S), x2: x(t.t_S), y1: y - 4, y2: y + h + 4, stroke: "var(--sus)", "stroke-width": 1.5 }));
+  if (t && t.t_R < 1) s.append(el("svg:line", { x1: x(t.t_R), x2: x(t.t_R), y1: y - 4, y2: y + h + 4, stroke: "var(--res)", "stroke-width": 1.5 }));
+  s.append(el("svg:circle", { cx: x(p), cy: y + h / 2, r: 5, fill: "var(--ink)", stroke: "var(--surface)", "stroke-width": 2 }));
+  return s;
+}
+const CALL_TEXT = { S: "Report susceptible", R: "Report resistant", wait: "Wait for AST" };
+function renderPredictions(res) {
+  const body = $("rows"); body.replaceChildren();
+  const labels = res.example ? res.example.labels : {};
+  const pipe = res.example ? res.example.pipeline_p : {};
+  let called = 0, waits = 0, right = 0, wrong = 0;
+  for (const r of res.predictions) {
+    const t = r.calls[OP];
+    const call = t ? t.call : "wait";
+    const lab = labels[r.drug];
+    const tr = el("tr");
+    tr.title = `seeds: ${r.p_seeds.map(fmtP).join(", ")}` + (t ? ` · t_S = ${t.t_S.toFixed(3)}, t_R = ${t.t_R.toFixed(3)}` : "")
+      + (pipe[r.drug] != null ? ` · saved pipeline output: ${pipe[r.drug].toFixed(4)}` : "");
+    tr.append(el("td", { class: "drug" }, r.drug, r.primary ? el("small", { text: "primary endpoint" }) : null));
+    tr.append(el("td", {}, el("div", { class: "pcell" }, track(r.p, t), el("span", { class: "pval", text: fmtP(r.p) }))));
+    const why = !t ? "no thresholds for this pair"
+      : call === "wait" && !t.reportable_S && r.p < t.t_R
+        ? `S not certifiable: ${t.n_R_cal} resistant calibration isolates, needs ${MIN_NR[OP] ?? "more"}` : null;
+    tr.append(el("td", {}, el("span", { class: "call" }, el("i", { class: "dot " + call }), CALL_TEXT[call]),
+      why ? el("span", { class: "why", text: why }) : null));
+    let agree = null;
+    if (lab && call !== "wait") {
+      const ok = lab === call;
+      agree = el("span", { class: "agree " + (ok ? "ok" : "bad") }, el("span", { class: "i", "aria-hidden": "true", text: ok ? "✓" : "✕" }),
+        ok ? "agrees" : (call === "S" ? "very major error" : "major error"));
+      ok ? right++ : wrong++;
+    }
+    tr.append(el("td", {}, lab ? el("span", { class: "tag", style: "font-size:13px;color:var(--ink)" }, el("i", { class: "dot " + lab }), lab === "R" ? "resistant" : "susceptible") : el("span", { class: "perf", text: res.example ? "not tested" : "unknown" }),
+      agree ? el("div", {}, agree) : null));
+    tr.append(el("td", { class: "perf", text: t
+      ? `calls ${pct(t.coverage, 0)} of ${t.n_R + t.n_S} isolates · VME ${pct(t.VME)} · ME ${pct(t.ME)}` : "–" }));
+    body.append(tr);
+    call === "wait" ? waits++ : called++;
+  }
+  if (!res.predictions.length) body.append(el("tr", {}, el("td", { colspan: 5, class: "perf", text: "No antibiotic is modelled for this species." })));
+  const stats = $("stats"); stats.replaceChildren(
+    el("div", { class: "stat" }, el("b", { text: String(called) }), "reported now"),
+    el("div", { class: "stat" }, el("b", { text: String(waits) }), "wait for AST"));
+  if (res.example) stats.append(el("div", { class: "stat" }, el("b", { text: `${right}/${right + wrong}` }), "calls agree with lab"));
+}
+
+/* ---------------------------------------------------------------- upload */
+$("upload").addEventListener("submit", async (ev) => {
+  ev.preventDefault(); $("err").textContent = "";
+  const f = $("file").files[0];
+  if (!f) { $("err").textContent = "Choose a binned_6000 .txt file first."; return; }
+  for (const b of document.querySelectorAll(".item")) b.setAttribute("aria-current", "false");
+  try {
+    const text = await f.text();
+    show(await api(`/api/predict?species=${encodeURIComponent($("species").value)}`, { method: "POST", body: text }));
+  } catch (e) { $("err").textContent = e.message; }
+});
+window.addEventListener("resize", () => { if (CUR) drawSpectrum(CUR); });
+
+(async () => {
+  INFO = await api("/api/info");
+  $("chip").textContent = `SpecAMR · ${INFO.seeds.length}-seed ensemble · split ${INFO.split} · running on CPU`;
+  $("banner").hidden = !INFO.smoke_test;
+  $("listnote").textContent = `Drawn at random from the ${INFO.split} test split: never used for training, calibration or thresholds.`;
+  $("footer").textContent = `Model trained on public DRIAMS-A data (split ${INFO.split}, seeds ${INFO.seeds.join(", ")}`
+    + (INFO.trained_on_gpu.length ? `, GPU ${INFO.trained_on_gpu.join(", ")}` : "") + `). Pack built ${INFO.created_utc}. `
+    + `Code: github.com/avipluto/specamr. Research software; not for clinical use.`;
+  renderSidebar(); renderOps();
+  const first = document.querySelector(".item");
+  if (first) loadExample(+first.dataset.id);
+})().catch((e) => { $("chip").textContent = "error: " + e.message; });
+</script>
+</body>
+</html>

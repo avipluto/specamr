@@ -3,9 +3,33 @@
 Code for *SpecAMR: Species-Conditioned Deep Learning with Risk-Controlled Abstention for Antimicrobial
 Resistance Prediction from MALDI-TOF Mass Spectra*, run on the public DRIAMS dataset.
 
-**Status: no experiment has been run yet.** The numbers in the current paper draft (Tables III and IV,
-Section VI, the abstract) are placeholders. Replace each one with a number from
-`results/tables/summary.md`, or delete it.
+**Status: the experiments are running on Kaggle** (three seeds; ablations on S1 only, through
+`tools/kaggle_minimal.py`). Every number in the paper must come from `results/tables/summary.md` and the `.tex`
+tables that `scripts/make_tables.py` writes.
+
+## Live demo
+
+`demo/app.py` runs the trained SpecAMR ensemble on a laptop CPU and opens a page in the browser. You pick a
+held-out test isolate, or upload a DRIAMS `binned_6000` spectrum and name its species. The page shows:
+
+* the spectrum, and where the attention pooling looked;
+* the calibrated probability of resistance for every antibiotic modelled for that species;
+* the call at each operating point: report S, report R, or wait for AST. Pairs whose calibration split is too
+  small for a susceptible call are marked as not certifiable;
+* the lab result, so mistakes show as often as they occur. The isolates are drawn at random, never picked by hand.
+
+1. After training, run this on Kaggle: `python scripts/export_demo.py --split S1`. It writes
+   `specamr_results/demo/` (about 20 MB: the 3 seed models, Platt maps, thresholds and about 40 test isolates).
+2. Download that folder, then run:
+
+```
+pip install -r requirements.txt
+python demo/app.py --pack path/to/demo
+```
+
+It needs no GPU and no extra packages. `tests/test_demo.py` checks on toy data that the demo reproduces the
+pipeline's saved probabilities and applies the saved thresholds. A pack built from a smoke-test run is flagged
+on the page.
 
 ## How to get the results
 
